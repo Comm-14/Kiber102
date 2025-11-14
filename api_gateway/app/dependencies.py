@@ -39,3 +39,27 @@ async def get_current_user(
     if resp.status_code >= 400:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     return resp.json()
+
+
+async def get_current_user_optional(
+    authorization: str | None = Header(None, alias="Authorization"),
+    client: httpx.AsyncClient = Depends(get_http_client),
+) -> Dict[str, Any] | None:
+    """Опциональная авторизация для гостевого режима."""
+    if not authorization:
+        return None
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        return None
+    try:
+        payload = decode_token(token)
+    except ValueError:
+        return None
+    user_id = payload.get("sub")
+    if not user_id:
+        return None
+    user_url = str(settings.user_service_url).rstrip("/")
+    resp = await client.get(f"{user_url}/users/{user_id}")
+    if resp.status_code >= 400:
+        return None
+    return resp.json()

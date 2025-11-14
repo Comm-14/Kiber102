@@ -22,6 +22,7 @@ class ChatRequest(BaseModel):
     profile: UserProfile = Field(default_factory=UserProfile)
     previous_sessions: List[dict] = Field(default_factory=list, description="История предыдущих сессий")
     session_count: int = Field(default=0, description="Количество предыдущих сессий")
+    is_guest: bool = Field(default=False, description="Является ли пользователь гостем")
 
 
 class ChatResponse(BaseModel):

@@ -5,6 +5,7 @@ import random
 import time
 import uuid
 import urllib3
+from datetime import datetime
 from textwrap import dedent
 from typing import List, Optional
 
@@ -12,6 +13,7 @@ import httpx
 
 from ..config import settings as chat_settings
 from .dialog_tree import DialogManager, DialogStep
+from .dialog_chain import ImprovedDialogManager
 
 # Подавляем предупреждения о небезопасном SSL (только для разработки)
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -123,10 +125,34 @@ class OAuthTokenManager:
 class DreamInterpreter:
     """Wrapper that builds empathetic prompts and talks to GigaChat (optional)."""
 
-    def __init__(self, settings=chat_settings, dialog_manager: DialogManager | None = None) -> None:
+    def __init__(self, settings=chat_settings, dialog_manager: DialogManager | None = None, use_improved: bool = True) -> None:
         self.settings = settings
-        self.dialog_manager = dialog_manager or DialogManager()
+        # Используем улучшенный менеджер диалогов по умолчанию
+        if use_improved:
+            try:
+                self.dialog_manager = ImprovedDialogManager()
+                self.use_improved = True
+                logger.info("Using improved dialog manager with structured prompts")
+            except Exception as e:
+                logger.warning(f"Failed to initialize improved dialog manager: {e}, falling back to basic")
+                self.dialog_manager = dialog_manager or DialogManager()
+                self.use_improved = False
+        else:
+            self.dialog_manager = dialog_manager or DialogManager()
+            self.use_improved = False
         self.oauth_manager = OAuthTokenManager(settings)
+
+    def _calculate_age(self, birth_date: str | None) -> int | None:
+        """Вычисляет возраст на основе даты рождения."""
+        if not birth_date:
+            return None
+        try:
+            birth = datetime.strptime(birth_date, "%Y-%m-%d")
+            today = datetime.now()
+            age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
+            return age
+        except (ValueError, TypeError):
+            return None
 
     def _detect_emotion(self, message: str) -> str:
         """Определяет эмоциональный тон сообщения."""
@@ -151,17 +177,45 @@ class DreamInterpreter:
         previous_sessions: List[dict] | None = None,
         session_count: int = 0,
     ) -> tuple[str, DialogStep]:
+        # Вычисляем возраст для персонализированного приветствия
+        age = self._calculate_age(user_profile.get('birth_date'))
+        age_context = ""
+        if age is not None:
+            age_context = f" Возраст пользователя: {age} лет. Учитывай возрастной контекст для более точного анализа."
+        
+        # Используем улучшенный метод построения промпта, если доступен
+        if self.use_improved and hasattr(self.dialog_manager, 'build_structured_prompt'):
+            emotion = self._detect_emotion(message)
+            step = self.dialog_manager.next_step(history, message)
+            # Проверяем, связан ли вопрос со снами
+            is_dream_related = True
+            if hasattr(self.dialog_manager, 'is_dream_related'):
+                is_dream_related = self.dialog_manager.is_dream_related(message, history)
+            prompt = self.dialog_manager.build_structured_prompt(
+                step, user_profile, message, history, emotion, previous_sessions, age=age, is_dream_related=is_dream_related
+            )
+            return prompt, step
+        
+        # Fallback к старому методу
         step = self.dialog_manager.next_step(history, message)
         
         # Определяем эмоциональный тон
         emotion = self._detect_emotion(message)
         
+        # Проверяем, связан ли вопрос со снами
+        is_dream_related = True
+        if hasattr(self.dialog_manager, 'is_dream_related'):
+            is_dream_related = self.dialog_manager.is_dream_related(message, history)
+        
         # Контекст пользователя
         name = user_profile.get('name') or 'друг'
         birth_date = user_profile.get('birth_date')
+        age = self._calculate_age(birth_date)
+        age_text = f"{age} лет" if age is not None else "не указан"
         context_lines = [
             f"Имя: {name}",
             f"Дата рождения: {birth_date or 'не указана'}",
+            f"Возраст: {age_text}",
         ]
         
         # Контекст для возвращающихся пользователей
@@ -198,10 +252,45 @@ class DreamInterpreter:
         elif emotion == "positive":
             emotion_context = "\n✅ Пользователь в позитивном настроении. Поддержи это состояние."
         
+        # Персонализированное приветствие с учетом возраста
+        personalized_greeting = ""
+        if step.key == "greeting" and name and name != "друг" and age is not None and is_dream_related:
+            personalized_greeting = (
+                f"\nВАЖНО: Это первое сообщение пользователя. "
+                f"Поприветствуй его по имени: 'Привет, {name}!'. "
+                f"Упомяни его возраст ({age} лет) естественным образом, например: "
+                f"'Учитывая твой возраст ({age} лет), я учту контекст для более точного анализа'. "
+                f"Будь теплым и дружелюбным."
+            )
+        
+        # Инструкция для off-topic вопросов
+        off_topic_guidance = ""
+        if not is_dream_related:
+            off_topic_guidance = """
+⚠️ ВАЖНО: Сообщение пользователя НЕ связано со снами или интерпретацией снов.
+Это может быть общий вопрос, вопрос о чем-то другом, или просто разговор.
+
+ТВОЯ ЗАДАЧА:
+1. ВЕЖЛИВО объясни, что ты специализируешься на интерпретации снов
+2. НЕ пытайся связать это сообщение со снами
+3. НЕ давай интерпретацию или анализ этого сообщения как сна
+4. Предложи вернуться к обсуждению снов
+5. Будь дружелюбным и понимающим
+
+Пример хорошего ответа:
+"Извини, но я специализируюсь на интерпретации снов. Я могу помочь тебе разобраться в значении твоих снов, но не могу ответить на вопросы о [тема вопроса]. 
+
+Расскажи, может быть, у тебя есть сон, который тебя беспокоит или интересует? Я буду рад помочь с его интерпретацией."
+
+НЕ говори что-то вроде "это может быть связано со сном" или "возможно, это отражает твой сон".
+"""
+        
         # Строим улучшенный промпт
         prompt = dedent(
             f"""
             Ты "ИИ Сонник" — эмпатичный психологический ассистент для интерпретации снов.
+            
+            {off_topic_guidance}
             
             ТВОЯ ЗАДАЧА:
             1. Выслушать пользователя с вниманием и пониманием
@@ -219,6 +308,7 @@ class DreamInterpreter:
             - Используй простой, понятный язык
             
             {greeting_context}
+            {personalized_greeting}
             
             ЭТАП ДИАЛОГА: {step.key}
             {step.system_prompt}
@@ -228,6 +318,7 @@ class DreamInterpreter:
             
             ДАННЫЕ ПОЛЬЗОВАТЕЛЯ:
             {'; '.join(context_lines)}
+            {f'Учитывай возрастной контекст ({age} лет) при интерпретации.' if age is not None else ''}
             
             {previous_context}
             
@@ -313,12 +404,34 @@ class DreamInterpreter:
         history: List[dict[str, str]],
     ) -> str:
         name = user_profile.get("name") or "друг"
+        age = self._calculate_age(user_profile.get("birth_date"))
+        
+        # Проверяем, связан ли вопрос со снами
+        is_dream_related = True
+        if hasattr(self.dialog_manager, 'is_dream_related'):
+            is_dream_related = self.dialog_manager.is_dream_related(message, history)
+        
+        # Если вопрос не о снах, возвращаем специальный ответ
+        if not is_dream_related:
+            return dedent(
+                f"""
+                Извини, {name}, но я специализируюсь на интерпретации снов. 
+                
+                Я могу помочь тебе разобраться в значении твоих снов, но не могу ответить на общие вопросы или вопросы, не связанные со снами.
+                
+                Расскажи, может быть, у тебя есть сон, который тебя беспокоит или интересует? Я буду рад помочь с его интерпретацией.
+                """
+            ).strip()
         
         # Более детальные ответы в зависимости от этапа
         if step.key == "greeting":
+            age_text = ""
+            if name != "друг" and age is not None:
+                age_text = f" Учитывая твой возраст ({age} лет), я учту контекст для более точного анализа."
+            
             return dedent(
                 f"""
-                Привет, {name}! Спасибо, что поделился своим сном. Я вижу, что тебе важно разобраться в его значении.
+                Привет, {name}! Спасибо, что поделился своим сном. Я вижу, что тебе важно разобраться в его значении.{age_text}
                 
                 Сны часто отражают наши внутренние переживания и нерешённые вопросы. Давай вместе исследуем, что твой сон может рассказать о тебе.
                 
@@ -376,12 +489,42 @@ class DreamInterpreter:
         previous_sessions: List[dict] | None = None,
         session_count: int = 0,
     ) -> tuple[str, str]:
+        # Ранняя проверка: является ли сообщение связанным со снами
+        is_dream_related = True
+        if hasattr(self.dialog_manager, 'is_dream_related'):
+            is_dream_related = self.dialog_manager.is_dream_related(message, history)
+            logger.info(f"Message dream-related check: {is_dream_related} for message: {message[:50]}...")
+        
+        # Если сообщение не о снах, сразу возвращаем специальный ответ
+        if not is_dream_related:
+            name = user_profile.get("name") or "друг"
+            off_topic_reply = (
+                f"Извини, {name}, но я специализируюсь на интерпретации снов. "
+                f"Я могу помочь тебе разобраться в значении твоих снов, но не могу ответить на общие вопросы или вопросы, не связанные со снами.\n\n"
+                f"Расскажи, может быть, у тебя есть сон, который тебя беспокоит или интересует? Я буду рад помочь с его интерпретацией."
+            )
+            logger.info(f"Off-topic message detected, returning special response")
+            return off_topic_reply, "greeting"
+        
         prompt, step = self.build_prompt(
             user_profile, message, history, previous_sessions, session_count
         )
         llm_reply = self._call_gigachat(prompt)
+        
         if llm_reply:
+            # Валидируем ответ, если используем улучшенный менеджер
+            if self.use_improved and hasattr(self.dialog_manager, 'validate_response'):
+                is_valid, issues = self.dialog_manager.validate_response(llm_reply, step)
+                if not is_valid:
+                    logger.warning(f"Response validation failed for stage {step.key}: {issues}")
+                    # Можно либо перегенерировать, либо использовать fallback
+                    # Пока используем ответ, но логируем проблемы
+                    logger.info(f"Using GigaChat response despite validation issues: {llm_reply[:100]}...")
+                else:
+                    logger.info(f"Response validated successfully for stage {step.key}")
+            
             logger.info(f"Using GigaChat response for stage {step.key}")
             return llm_reply, step.key
+        
         logger.info(f"Using fallback response for stage {step.key}")
         return self.fallback_response(step, message, user_profile, history), step.key
