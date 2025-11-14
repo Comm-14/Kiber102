@@ -1,0 +1,5 @@
+fastapi
+gigachat-api
+speechrecognition
+gtts
+redis
