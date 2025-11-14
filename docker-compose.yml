@@ -1,10 +1,77 @@
-version: '3.8'
+version: '3.9'
+
 services:
-  api_gateway:
-    build: ./api_gateway
-    ports:
-      - "8000:8000"
   postgres:
     image: postgres:15
     environment:
-      POSTGRES_PASSWORD: example
+      POSTGRES_DB: dream
+      POSTGRES_USER: dream
+      POSTGRES_PASSWORD: dream
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+
+  user_service:
+    build: ./user_service
+    environment:
+      USER_DATABASE_URL: postgresql+psycopg2://dream:dream@postgres:5432/dream
+    depends_on:
+      - postgres
+    command: uvicorn user_service.app.main:app --host 0.0.0.0 --port 8001
+
+  chat_service:
+    build: ./chat_service
+    environment:
+      CHAT_REDIS_URL: redis://redis:6379/0
+      GIGACHAT_KEY: ${GIGACHAT_KEY:-}
+      GIGACHAT_AUTH_ENDPOINT: ${GIGACHAT_AUTH_ENDPOINT:-https://ngw.devices.sberbank.ru:9443/api/v2/oauth}
+      GIGACHAT_ENDPOINT: ${GIGACHAT_ENDPOINT:-https://gigachat.devices.sberbank.ru/api/v1/chat/completions}
+      GIGACHAT_SCOPE: ${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}
+    depends_on:
+      - redis
+    command: uvicorn chat_service.app.main:app --host 0.0.0.0 --port 8002
+
+  payment_service:
+    build: ./payment_service
+    command: uvicorn payment_service.app.main:app --host 0.0.0.0 --port 8003
+
+  api_gateway:
+    build: ./api_gateway
+    environment:
+      API_JWT_SECRET: supersecret
+      USER_SERVICE_URL: http://user_service:8001
+      CHAT_SERVICE_URL: http://chat_service:8002
+      PAYMENT_SERVICE_URL: http://payment_service:8003
+    depends_on:
+      - user_service
+      - chat_service
+      - payment_service
+    ports:
+      - "8000:8000"
+    command: uvicorn api_gateway.app.main:app --host 0.0.0.0 --port 8000
+
+  frontend:
+    build: ./frontend
+    environment:
+      VITE_API_URL: http://localhost:8000
+    depends_on:
+      - api_gateway
+    ports:
+      - "4173:4173"
+
+  telegram_bot:
+    build: ./telegram_bot
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:-dummy}
+      API_GATEWAY_URL: http://api_gateway:8000
+    depends_on:
+      - api_gateway
+
+volumes:
+  postgres_data:

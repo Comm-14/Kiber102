@@ -1,3 +1,22 @@
-import os
-BOT_TOKEN = os.getenv('BOT_TOKEN', '')
-API_GATEWAY_URL = os.getenv('API_GATEWAY_URL', 'http://localhost:8000')
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings
+
+
+class Settings(BaseSettings):
+    bot_token: str = Field(..., env="BOT_TOKEN")
+    api_gateway_url: str = Field(default="http://localhost:8000")
+    default_birth_date: str = Field(default="1990-01-01")
+
+    class Config:
+        env_file = ".env"
+        env_file_encoding = "utf-8"
+
+
+@lru_cache
+def get_settings() -> "Settings":
+    return Settings()
+
+
+settings = get_settings()
