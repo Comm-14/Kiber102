@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -9,6 +10,8 @@ from ..config import settings
 from .auth import create_access_token
 from .dependencies import get_current_user, get_current_user_optional, get_http_client
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
 
 
@@ -16,6 +19,7 @@ class LoginRequest(BaseModel):
     phone: str = Field(..., min_length=5)
     name: str | None = None
     birth_date: str | None = None
+    guest_session_id: str | None = Field(None, description="ID гостевой сессии для переноса истории")
 
 
 class LoginResponse(BaseModel):
@@ -47,11 +51,78 @@ class TtsRequest(BaseModel):
 @router.post("/auth/login", response_model=LoginResponse)
 async def login(payload: LoginRequest, client=Depends(get_http_client)) -> LoginResponse:
     base_url = str(settings.user_service_url).rstrip("/")
-    resp = await client.post(f"{base_url}/auth/login", json=payload.dict())
+    resp = await client.post(f"{base_url}/auth/login", json={
+        "phone": payload.phone,
+        "name": payload.name,
+        "birth_date": payload.birth_date
+    })
     if resp.status_code >= 400:
         raise HTTPException(status_code=resp.status_code, detail=resp.text)
     user = resp.json()
-    token = create_access_token(user["id"])
+    user_id = user["id"]
+    token = create_access_token(user_id)
+    
+    # Переносим гостевую историю, если она есть
+    if payload.guest_session_id:
+        guest_user_id = abs(hash(payload.guest_session_id)) % (10**9) + 1
+        chat_url = str(settings.chat_service_url).rstrip("/")
+        
+        try:
+            # Переносим историю из Redis
+            transfer_resp = await client.post(
+                f"{chat_url}/transfer-history",
+                json={
+                    "from_user_id": guest_user_id,
+                    "to_user_id": user_id
+                },
+                timeout=10.0
+            )
+            
+            # Если история была перенесена, сохраняем её в БД как сессии
+            if transfer_resp.status_code == 200:
+                transfer_data = transfer_resp.json()
+                if transfer_data.get("transferred") and transfer_data.get("history"):
+                    user_url = str(settings.user_service_url).rstrip("/")
+                    # Сохраняем каждое сообщение из истории как сессию
+                    # История в обратном порядке (новые первыми), поэтому переворачиваем
+                    history_list = list(reversed(transfer_data["history"]))
+                    
+                    # Сохраняем все сессии, логируем ошибки, но не прерываем процесс
+                    for idx, entry in enumerate(history_list):
+                        if not isinstance(entry, dict):
+                            continue
+                        
+                        user_msg = entry.get("user", "")
+                        bot_msg = entry.get("bot", "")
+                        
+                        if not user_msg or not bot_msg:
+                            continue
+                        
+                        # Определяем этап на основе позиции в истории
+                        if idx == 0:
+                            stage = "greeting"
+                        elif idx < 2:
+                            stage = "exploration"
+                        else:
+                            stage = "analysis"
+                        
+                        try:
+                            await client.post(
+                                f"{user_url}/users/{user_id}/sessions",
+                                json={
+                                    "message": user_msg,
+                                    "response": bot_msg,
+                                    "mood": stage,
+                                },
+                                timeout=5.0
+                            )
+                        except Exception as e:
+                            logger.error(f"Failed to save session {idx} for user {user_id}: {e}")
+                            # Продолжаем сохранение остальных сессий
+        except Exception as e:
+            logger.error(f"Failed to transfer guest history for user {user_id}: {e}")
+            # Продолжаем логин даже если перенос истории не удался
+    
     return LoginResponse(token=token, user=user)
 
 
@@ -69,7 +140,8 @@ async def chat(
         # Гостевой режим
         guest_session_id = payload.guest_session_id or "guest_anonymous"
         profile = payload.guest_profile or {}
-        user_id = hash(guest_session_id) % (10**9)  # Генерируем числовой ID из session_id
+        # Генерируем числовой ID из session_id (используем abs для избежания отрицательных чисел)
+        user_id = abs(hash(guest_session_id)) % (10**9) + 1  # +1 чтобы гарантировать > 0
         
         # Для гостей нет истории предыдущих сессий
         previous_sessions = []

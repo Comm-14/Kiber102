@@ -51,6 +51,17 @@ class TtsResponse(BaseModel):
     format: str = Field(default="mp3", description="Формат аудио")
 
 
+class TransferHistoryRequest(BaseModel):
+    from_user_id: int = Field(..., gt=0, description="ID гостевого пользователя")
+    to_user_id: int = Field(..., gt=0, description="ID авторизованного пользователя")
+
+
+class TransferHistoryResponse(BaseModel):
+    transferred: bool
+    history_count: int
+    history: List[dict[str, str]] = Field(default_factory=list)
+
+
 @router.post("/chat", response_model=ChatResponse)
 def handle_chat(
     payload: ChatRequest,
@@ -59,11 +70,6 @@ def handle_chat(
 ) -> ChatResponse:
     user_id = str(payload.user_id)
     history = store.read(user_id)
-    
-    # Получаем hint для текущего этапа
-    from .dialog_tree import DialogManager
-    dialog_manager = DialogManager()
-    step = dialog_manager.next_step(history, payload.message)
     
     reply, stage = interpreter.interpret(
         payload.profile.dict(),
@@ -74,10 +80,24 @@ def handle_chat(
     )
     store.append(user_id, payload.message, reply)
     
+    # Получаем hint для текущего этапа
+    # Используем динамический менеджер, если доступен
+    hint = "Расскажи о своем сне"
+    if hasattr(interpreter.dialog_manager, 'analyze_user_intent'):
+        # Динамический менеджер
+        action = interpreter.dialog_manager.analyze_user_intent(
+            payload.message, history, payload.previous_sessions or []
+        )
+        hint = interpreter.dialog_manager.get_dynamic_hint(action, history)
+    elif hasattr(interpreter.dialog_manager, 'next_step'):
+        # Обычный менеджер
+        step = interpreter.dialog_manager.next_step(history, payload.message)
+        hint = step.hint if hasattr(step, 'hint') else "Расскажи о своем сне"
+    
     return ChatResponse(
         reply=reply,
         stage=stage,
-        hint=step.hint,
+        hint=hint,
         context=store.read(user_id)
     )
 
@@ -92,3 +112,21 @@ def handle_tts(payload: TtsRequest) -> TtsResponse:
     """Синтезирует речь из текста."""
     audio_base64 = synthesize_speech(payload.text, lang=payload.lang, slow=payload.slow)
     return TtsResponse(audio_base64=audio_base64, format="mp3")
+
+
+@router.post("/transfer-history", response_model=TransferHistoryResponse)
+def transfer_history(
+    payload: TransferHistoryRequest,
+    store=Depends(get_session_store),
+) -> TransferHistoryResponse:
+    """Переносит историю диалога от гостевого пользователя к авторизованному."""
+    from_user_id = str(payload.from_user_id)
+    to_user_id = str(payload.to_user_id)
+    
+    history = store.transfer_history(from_user_id, to_user_id)
+    
+    return TransferHistoryResponse(
+        transferred=len(history) > 0,
+        history_count=len(history),
+        history=history
+    )

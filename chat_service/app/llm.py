@@ -14,6 +14,7 @@ import httpx
 from ..config import settings as chat_settings
 from .dialog_tree import DialogManager, DialogStep
 from .dialog_chain import ImprovedDialogManager
+from .dynamic_dialog import DynamicDialogManager, DialogAction
 
 # Подавляем предупреждения о небезопасном SSL (только для разработки)
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -125,21 +126,37 @@ class OAuthTokenManager:
 class DreamInterpreter:
     """Wrapper that builds empathetic prompts and talks to GigaChat (optional)."""
 
-    def __init__(self, settings=chat_settings, dialog_manager: DialogManager | None = None, use_improved: bool = True) -> None:
+    def __init__(self, settings=chat_settings, dialog_manager: DialogManager | None = None, use_improved: bool = True, use_dynamic: bool = True) -> None:
         self.settings = settings
-        # Используем улучшенный менеджер диалогов по умолчанию
-        if use_improved:
+        # Используем динамический менеджер по умолчанию
+        if use_dynamic:
             try:
-                self.dialog_manager = ImprovedDialogManager()
-                self.use_improved = True
-                logger.info("Using improved dialog manager with structured prompts")
+                self.dialog_manager = DynamicDialogManager()
+                self.use_dynamic = True
+                self.use_improved = False
+                logger.info("Using dynamic dialog manager with intent analysis")
             except Exception as e:
-                logger.warning(f"Failed to initialize improved dialog manager: {e}, falling back to basic")
+                logger.warning(f"Failed to initialize dynamic dialog manager: {e}, falling back to improved")
+                use_dynamic = False
+        
+        if not use_dynamic:
+            # Используем улучшенный менеджер диалогов
+            if use_improved:
+                try:
+                    self.dialog_manager = ImprovedDialogManager()
+                    self.use_improved = True
+                    self.use_dynamic = False
+                    logger.info("Using improved dialog manager with structured prompts")
+                except Exception as e:
+                    logger.warning(f"Failed to initialize improved dialog manager: {e}, falling back to basic")
+                    self.dialog_manager = dialog_manager or DialogManager()
+                    self.use_improved = False
+                    self.use_dynamic = False
+            else:
                 self.dialog_manager = dialog_manager or DialogManager()
                 self.use_improved = False
-        else:
-            self.dialog_manager = dialog_manager or DialogManager()
-            self.use_improved = False
+                self.use_dynamic = False
+        
         self.oauth_manager = OAuthTokenManager(settings)
 
     def _calculate_age(self, birth_date: str | None) -> int | None:
@@ -176,12 +193,33 @@ class DreamInterpreter:
         history: List[dict[str, str]],
         previous_sessions: List[dict] | None = None,
         session_count: int = 0,
-    ) -> tuple[str, DialogStep]:
+    ) -> tuple[str, DialogStep | DialogAction]:
         # Вычисляем возраст для персонализированного приветствия
         age = self._calculate_age(user_profile.get('birth_date'))
-        age_context = ""
-        if age is not None:
-            age_context = f" Возраст пользователя: {age} лет. Учитывай возрастной контекст для более точного анализа."
+        
+        # Используем динамический менеджер, если доступен
+        if self.use_dynamic and hasattr(self.dialog_manager, 'analyze_user_intent'):
+            emotion = self._detect_emotion(message)
+            # Анализируем намерения пользователя
+            action = self.dialog_manager.analyze_user_intent(
+                message, history, previous_sessions or []
+            )
+            # Проверяем, связан ли вопрос со снами
+            is_dream_related = True
+            if hasattr(self.dialog_manager, 'is_dream_related'):
+                is_dream_related = self.dialog_manager.is_dream_related(message, history)
+            elif hasattr(self.dialog_manager, '_detect_user_intent'):
+                # Простая проверка через ключевые слова
+                msg_lower = message.lower()
+                dream_keywords = ['сон', 'сны', 'сновидение', 'приснилось', 'снилось']
+                is_dream_related = any(keyword in msg_lower for keyword in dream_keywords) or len(history) > 0
+            
+            prompt = self.dialog_manager.build_dynamic_prompt(
+                action, user_profile, message, history, emotion, 
+                previous_sessions or [], age=age, is_dream_related=is_dream_related, 
+                session_count=session_count
+            )
+            return prompt, action
         
         # Используем улучшенный метод построения промпта, если доступен
         if self.use_improved and hasattr(self.dialog_manager, 'build_structured_prompt'):
@@ -192,7 +230,7 @@ class DreamInterpreter:
             if hasattr(self.dialog_manager, 'is_dream_related'):
                 is_dream_related = self.dialog_manager.is_dream_related(message, history)
             prompt = self.dialog_manager.build_structured_prompt(
-                step, user_profile, message, history, emotion, previous_sessions, age=age, is_dream_related=is_dream_related
+                step, user_profile, message, history, emotion, previous_sessions, age=age, is_dream_related=is_dream_related, session_count=session_count
             )
             return prompt, step
         
@@ -218,23 +256,34 @@ class DreamInterpreter:
             f"Возраст: {age_text}",
         ]
         
+        # Определяем, начало ли это новой сессии (пустая история текущего диалога)
+        is_new_session = len(history) == 0
+        
         # Контекст для возвращающихся пользователей
         greeting_context = ""
-        if session_count == 0:
-            greeting_context = "Это первая сессия пользователя. Поприветствуй тепло и создай доверительную атмосферу."
-        elif session_count == 1:
-            greeting_context = "Пользователь вернулся во второй раз. Спроси, как дела, есть ли новые сны или вопросы."
-        elif session_count > 1:
-            greeting_context = f"Пользователь уже был здесь {session_count} раз. Вспомни предыдущие разговоры и покажи, что ты помнишь о нем."
+        if is_new_session:
+            # Это начало НОВОЙ сессии
+            if session_count == 0:
+                greeting_context = "⚠️ ВАЖНО: Это первая сессия пользователя. Поприветствуй тепло и создай доверительную атмосферу. НЕ упоминай предыдущие сны, так как их нет."
+            elif session_count == 1:
+                greeting_context = "⚠️ ВАЖНО: Пользователь вернулся во второй раз, это НАЧАЛО НОВОЙ СЕССИИ. Поприветствуй его, спроси о новых снах. Можешь кратко упомянуть, что помнишь прошлую сессию, но сейчас он пришел рассказать НОВЫЙ сон."
+            elif session_count > 1:
+                greeting_context = f"⚠️ ВАЖНО: Пользователь вернулся ({session_count} раз), это НАЧАЛО НОВОЙ СЕССИИ. Поприветствуй его и спроси о новом сне. Можешь кратко упомянуть, что помнишь предыдущие разговоры, но сейчас он пришел рассказать НОВЫЙ сон. НЕ подводи итоги прошлых разговоров, НЕ завершай диалог - начинай новый!"
+        else:
+            # Продолжение текущей сессии
+            if session_count > 1:
+                greeting_context = f"Пользователь уже был здесь {session_count} раз. Это продолжение текущей сессии."
         
-        # История предыдущих сессий
+        # История предыдущих сессий (только для контекста, не для завершения)
         previous_context = ""
         if previous_sessions and len(previous_sessions) > 0:
-            previous_context = "\n\nПредыдущие сны пользователя (для выявления паттернов):\n"
+            previous_context = "\n\nПредыдущие сны пользователя (для выявления паттернов, НО это НОВАЯ сессия):\n"
             for idx, session in enumerate(previous_sessions[-3:], 1):  # Последние 3 сессии
                 session_msg = session.get('message', '')[:100]
                 session_mood = session.get('mood', 'unknown')
                 previous_context += f"{idx}. {session_msg}... (этап: {session_mood})\n"
+            if is_new_session:
+                previous_context += "\n⚠️ ВАЖНО: Используй эту информацию ТОЛЬКО для выявления повторяющихся тем, эмоций или паттернов в снах пользователя. НО помни: это НОВАЯ сессия, пользователь пришел рассказать НОВЫЙ сон. НЕ подводи итоги прошлых разговоров, НЕ завершай диалог."
         
         # История текущего диалога
         history_text = ""
@@ -504,27 +553,58 @@ class DreamInterpreter:
                 f"Расскажи, может быть, у тебя есть сон, который тебя беспокоит или интересует? Я буду рад помочь с его интерпретацией."
             )
             logger.info(f"Off-topic message detected, returning special response")
-            return off_topic_reply, "greeting"
+            return off_topic_reply, "dynamic"
         
-        prompt, step = self.build_prompt(
+        prompt, step_or_action = self.build_prompt(
             user_profile, message, history, previous_sessions, session_count
         )
         llm_reply = self._call_gigachat(prompt)
         
         if llm_reply:
-            # Валидируем ответ, если используем улучшенный менеджер
+            # Если используем динамический менеджер
+            if self.use_dynamic and isinstance(step_or_action, DialogAction):
+                action = step_or_action
+                logger.info(f"Using GigaChat response for action: {action.action_type}, intent: {action.user_intent}")
+                # Определяем stage на основе действия
+                stage = self._action_to_stage(action)
+                return llm_reply, stage
+            
+            # Если используем улучшенный менеджер
             if self.use_improved and hasattr(self.dialog_manager, 'validate_response'):
+                step = step_or_action
                 is_valid, issues = self.dialog_manager.validate_response(llm_reply, step)
                 if not is_valid:
                     logger.warning(f"Response validation failed for stage {step.key}: {issues}")
-                    # Можно либо перегенерировать, либо использовать fallback
-                    # Пока используем ответ, но логируем проблемы
                     logger.info(f"Using GigaChat response despite validation issues: {llm_reply[:100]}...")
                 else:
                     logger.info(f"Response validated successfully for stage {step.key}")
+                return llm_reply, step.key
             
+            # Fallback для базового менеджера
+            step = step_or_action
             logger.info(f"Using GigaChat response for stage {step.key}")
             return llm_reply, step.key
         
+        # Fallback ответ
+        if self.use_dynamic and isinstance(step_or_action, DialogAction):
+            action = step_or_action
+            stage = self._action_to_stage(action)
+            name = user_profile.get("name") or "друг"
+            fallback = f"{name}, я понимаю твою ситуацию. Давай продолжим разговор о твоем сне."
+            logger.info(f"Using fallback response for action: {action.action_type}")
+            return fallback, stage
+        
+        step = step_or_action
         logger.info(f"Using fallback response for stage {step.key}")
         return self.fallback_response(step, message, user_profile, history), step.key
+    
+    def _action_to_stage(self, action: DialogAction) -> str:
+        """Преобразует действие в stage для обратной совместимости."""
+        stage_mapping = {
+            "ask_question": "exploration",
+            "give_interpretation": "analysis",
+            "explore_more": "exploration",
+            "continue": "exploration",
+            "close": "closing"
+        }
+        return stage_mapping.get(action.action_type, "dynamic")

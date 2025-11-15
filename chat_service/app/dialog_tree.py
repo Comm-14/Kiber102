@@ -71,7 +71,7 @@ class DialogManager:
                 # Если в истории были сны, то продолжение диалога релевантно
                 # Исключение: явно общие вопросы без контекста
                 return True
-        
+
         # ПРИОРИТЕТ 3: Проверяем на явно общие вопросы (не связанные со снами)
         # Убрали слишком общие слова типа "объясни", "расскажи", "что это" - они могут быть в вопросах о снах
         general_questions = [
@@ -92,7 +92,7 @@ class DialogManager:
             history_lower = history_text.lower()
             if not any(keyword in history_lower for keyword in dream_keywords):
                 return False
-        
+
         # ПРИОРИТЕТ 4: Если сообщение очень короткое (менее 15 символов) и нет ключевых слов
         if len(message.strip()) < 15:
             if not history:
@@ -102,7 +102,7 @@ class DialogManager:
             history_lower = history_text.lower()
             if not any(keyword in history_lower for keyword in dream_keywords):
                 return False
-        
+
         # ПРИОРИТЕТ 5: Если это первое сообщение без ключевых слов - вероятно не о снах
         if not history:
             return False

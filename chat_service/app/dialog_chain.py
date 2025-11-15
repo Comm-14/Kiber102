@@ -270,6 +270,7 @@ class ImprovedDialogManager:
         previous_sessions: List[dict] | None = None,
         age: int | None = None,
         is_dream_related: bool = True,
+        session_count: int = 0,
     ) -> str:
         """Строит структурированный промпт с четкими правилами."""
         name = user_profile.get('name') or 'друг'
@@ -326,11 +327,39 @@ class ImprovedDialogManager:
         elif emotion == "positive":
             emotion_guidance = "\n✅ Пользователь в позитивном настроении. Поддержи это состояние."
         
+        # Определяем, начало ли это новой сессии (пустая история текущего диалога)
+        is_new_session = len(history) == 0
+        
+        # Контекст для возвращающихся пользователей
+        greeting_context = ""
+        if is_new_session:
+            # Это начало НОВОЙ сессии
+            if session_count == 0:
+                greeting_context = "⚠️ ВАЖНО: Это первая сессия пользователя. Поприветствуй тепло и создай доверительную атмосферу. НЕ упоминай предыдущие сны, так как их нет."
+            elif session_count == 1:
+                greeting_context = "⚠️ ВАЖНО: Пользователь вернулся во второй раз, это НАЧАЛО НОВОЙ СЕССИИ. Поприветствуй его, спроси о новых снах. Можешь кратко упомянуть, что помнишь прошлую сессию, но сейчас он пришел рассказать НОВЫЙ сон."
+            elif session_count > 1:
+                greeting_context = f"⚠️ ВАЖНО: Пользователь вернулся ({session_count} раз), это НАЧАЛО НОВОЙ СЕССИИ. Поприветствуй его и спроси о новом сне. Можешь кратко упомянуть, что помнишь предыдущие разговоры, но сейчас он пришел рассказать НОВЫЙ сон. НЕ подводи итоги прошлых разговоров, НЕ завершай диалог - начинай новый!"
+        else:
+            # Продолжение текущей сессии
+            if session_count > 1:
+                greeting_context = f"Пользователь уже был здесь {session_count} раз. Это продолжение текущей сессии."
+        
+        # История предыдущих сессий (только для контекста, не для завершения)
+        previous_context = ""
+        if previous_sessions and len(previous_sessions) > 0:
+            previous_context = "\n\nПредыдущие сны пользователя (для выявления паттернов, НО это НОВАЯ сессия):\n"
+            for idx, session in enumerate(previous_sessions[-3:], 1):  # Последние 3 сессии
+                session_msg = session.get('message', '')[:100]
+                session_mood = session.get('mood', 'unknown')
+                previous_context += f"{idx}. {session_msg}... (этап: {session_mood})\n"
+            previous_context += "\n⚠️ ВАЖНО: Используй эту информацию ТОЛЬКО для выявления повторяющихся тем, эмоций или паттернов в снах пользователя. НО помни: это НОВАЯ сессия, пользователь пришел рассказать НОВЫЙ сон. НЕ подводи итоги прошлых разговоров, НЕ завершай диалог."
+        
         # Персонализированное приветствие с учетом возраста
         personalized_greeting = ""
         if step.key == "greeting" and name and name != "друг" and age is not None and is_dream_related:
             personalized_greeting = (
-                f"\nВАЖНО: Это первое сообщение пользователя. "
+                f"\nВАЖНО: Это первое сообщение пользователя в этой сессии. "
                 f"Поприветствуй его по имени: 'Привет, {name}!'. "
                 f"Упомяни его возраст ({age} лет) естественным образом, например: "
                 f"'Учитывая твой возраст ({age} лет), я учту контекст для более точного анализа'. "
@@ -357,12 +386,14 @@ class ImprovedDialogManager:
 {rules}
 
 {emotion_guidance}
+{greeting_context}
 {personalized_greeting}
 
 КОНТЕКСТ:
 - Имя пользователя: {name}{age_context}
-- История диалога:
+- История текущего диалога:
 {history_text}
+{previous_context}
 
 СООБЩЕНИЕ ПОЛЬЗОВАТЕЛЯ: {message}
 

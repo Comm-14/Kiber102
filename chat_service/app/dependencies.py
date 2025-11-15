@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from functools import lru_cache
 from typing import List
 
 from ..config import settings
 from .dialog_tree import DialogManager
 from .llm import DreamInterpreter
+
+logger = logging.getLogger(__name__)
 
 
 class SessionStateStore:
@@ -30,8 +33,19 @@ class SessionStateStore:
 
     def read(self, user_id: str) -> List[dict[str, str]]:
         if self._redis:
-            raw = self._redis.lrange(self._key(user_id), 0, self.max_messages - 1)
-            return [json.loads(item) for item in raw]
+            try:
+                raw = self._redis.lrange(self._key(user_id), 0, self.max_messages - 1)
+                result = []
+                for item in raw:
+                    try:
+                        result.append(json.loads(item))
+                    except (json.JSONDecodeError, TypeError) as e:
+                        logger.warning(f"Failed to parse history item for user {user_id}: {e}")
+                        continue
+                return result
+            except Exception as e:
+                logger.error(f"Failed to read history from Redis for user {user_id}: {e}")
+                return []
         return self._memory.get(user_id, [])
 
     def append(self, user_id: str, message: str, response: str) -> None:
@@ -43,6 +57,46 @@ class SessionStateStore:
         history = self._memory.setdefault(user_id, [])
         history.insert(0, entry)
         del history[self.max_messages :]
+
+    def transfer_history(self, from_user_id: str, to_user_id: str) -> List[dict[str, str]]:
+        """Переносит историю диалога от одного user_id к другому."""
+        history = self.read(from_user_id)
+        if not history:
+            return []
+        
+        # Переносим все сообщения в новую историю
+        transferred_count = 0
+        for entry in reversed(history):  # Переворачиваем, чтобы сохранить порядок
+            if not isinstance(entry, dict):
+                logger.warning(f"Invalid history entry type: {type(entry)}")
+                continue
+            
+            user_msg = entry.get("user", "")
+            bot_msg = entry.get("bot", "")
+            
+            if not user_msg or not bot_msg:
+                logger.warning(f"Incomplete history entry: {entry}")
+                continue
+            
+            try:
+                self.append(to_user_id, user_msg, bot_msg)
+                transferred_count += 1
+            except Exception as e:
+                logger.error(f"Failed to transfer history entry: {e}")
+                continue
+        
+        # Удаляем старую историю только если перенос прошел успешно
+        if transferred_count > 0:
+            try:
+                if self._redis:
+                    self._redis.delete(self._key(from_user_id))
+                else:
+                    self._memory.pop(from_user_id, None)
+            except Exception as e:
+                logger.error(f"Failed to delete old history: {e}")
+        
+        logger.info(f"Transferred {transferred_count}/{len(history)} messages from {from_user_id} to {to_user_id}")
+        return history
 
 
 @lru_cache

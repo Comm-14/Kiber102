@@ -114,11 +114,18 @@ export default function AuthForm({ onSuccess, isLoading }) {
   return (
     <form
       onSubmit={handleSubmit}
-      className="bg-slate-900/70 rounded-2xl p-6 space-y-4 shadow-xl border border-slate-800 max-w-md mx-auto"
+      className="bg-gradient-to-br from-slate-900/80 via-purple-900/30 to-slate-900/80 rounded-3xl p-8 space-y-6 shadow-2xl border border-purple-500/30 backdrop-blur-xl max-w-md mx-auto relative overflow-hidden"
     >
-      <div className="text-center mb-4">
-        <h2 className="text-2xl font-semibold text-white mb-2">Добро пожаловать</h2>
-        <p className="text-sm text-slate-400">Войдите, чтобы начать интерпретацию снов</p>
+      {/* Декоративные элементы */}
+      <div className="absolute top-0 right-0 w-32 h-32 bg-purple-500/10 rounded-full blur-3xl" />
+      <div className="absolute bottom-0 left-0 w-40 h-40 bg-indigo-500/10 rounded-full blur-3xl" />
+      
+      <div className="text-center mb-6 relative z-10">
+        <div className="text-5xl mb-3 animate-float-slow">🌙</div>
+        <h2 className="text-3xl font-bold text-white mb-2 bg-gradient-to-r from-purple-200 to-indigo-200 bg-clip-text text-transparent">
+          Добро пожаловать
+        </h2>
+        <p className="text-sm text-slate-300">Войдите, чтобы начать интерпретацию снов</p>
       </div>
 
       <div>
@@ -133,10 +140,10 @@ export default function AuthForm({ onSuccess, isLoading }) {
           onChange={handleChange}
           onBlur={handleBlur}
           placeholder="+7 (999) 123-45-67"
-          className={`w-full rounded-lg bg-slate-800 border px-3 py-2 focus:outline-none focus:ring-2 transition-colors ${
+          className={`w-full rounded-xl bg-slate-800/50 border px-4 py-3 focus:outline-none focus:ring-2 transition-all duration-300 text-slate-100 placeholder:text-slate-500 backdrop-blur-sm ${
             errors.phone && touched.phone
-              ? 'border-red-500 focus:ring-red-500'
-              : 'border-slate-700 focus:ring-purple-500'
+              ? 'border-red-500/50 focus:ring-red-500/50'
+              : 'border-purple-500/30 focus:ring-purple-500/50 focus:border-purple-500/50'
           }`}
         />
         {errors.phone && touched.phone && (
@@ -155,7 +162,7 @@ export default function AuthForm({ onSuccess, isLoading }) {
           onChange={handleChange}
           onBlur={handleBlur}
           placeholder="Как к вам обращаться?"
-          className="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-purple-500 transition-colors"
+          className="w-full rounded-xl bg-slate-800/50 border border-purple-500/30 px-4 py-3 focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50 transition-all duration-300 text-slate-100 placeholder:text-slate-500 backdrop-blur-sm"
         />
         <p className="text-xs text-slate-500 mt-1">Помогает персонализировать общение</p>
       </div>
@@ -171,10 +178,10 @@ export default function AuthForm({ onSuccess, isLoading }) {
           onChange={handleChange}
           onBlur={handleBlur}
           max={new Date().toISOString().split('T')[0]}
-          className={`w-full rounded-lg bg-slate-800 border px-3 py-2 focus:outline-none focus:ring-2 transition-colors ${
+          className={`w-full rounded-xl bg-slate-800/50 border px-4 py-3 focus:outline-none focus:ring-2 transition-all duration-300 text-slate-100 backdrop-blur-sm ${
             errors.birth_date && touched.birth_date
-              ? 'border-red-500 focus:ring-red-500'
-              : 'border-slate-700 focus:ring-purple-500'
+              ? 'border-red-500/50 focus:ring-red-500/50'
+              : 'border-purple-500/30 focus:ring-purple-500/50 focus:border-purple-500/50'
           }`}
         />
         {errors.birth_date && touched.birth_date && (
@@ -186,7 +193,7 @@ export default function AuthForm({ onSuccess, isLoading }) {
       <button
         type="submit"
         disabled={isLoading}
-        className="w-full bg-gradient-to-r from-purple-500 to-indigo-500 py-3 rounded-lg font-medium hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-lg"
+        className="w-full bg-gradient-to-r from-purple-500 via-indigo-500 to-purple-500 py-4 rounded-xl font-semibold hover:shadow-lg hover:shadow-purple-500/50 hover:scale-105 active:scale-95 transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 text-white text-lg relative z-10"
       >
         {isLoading ? (
           <span className="flex items-center justify-center gap-2">
@@ -194,7 +201,10 @@ export default function AuthForm({ onSuccess, isLoading }) {
             Вход...
           </span>
         ) : (
-          'Войти в сонник'
+          <span className="flex items-center justify-center gap-2">
+            Войти в сонник
+            <span>✨</span>
+          </span>
         )}
       </button>
 
