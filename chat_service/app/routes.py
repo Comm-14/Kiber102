@@ -69,7 +69,9 @@ def handle_chat(
     store=Depends(get_session_store),
 ) -> ChatResponse:
     user_id = str(payload.user_id)
-    history = store.read(user_id)
+    # Use a storage key that separates guest and authenticated user contexts to avoid collisions.
+    storage_key = f"guest:{user_id}" if payload.is_guest else f"user:{user_id}"
+    history = store.read(storage_key)
     
     reply, stage = interpreter.interpret(
         payload.profile.dict(),
@@ -78,7 +80,8 @@ def handle_chat(
         previous_sessions=payload.previous_sessions,
         session_count=payload.session_count,
     )
-    store.append(user_id, payload.message, reply)
+    # Persist conversation under the storage_key (guest:<id> or user:<id>)
+    store.append(storage_key, payload.message, reply)
     
     # Получаем hint для текущего этапа
     # Используем динамический менеджер, если доступен
@@ -98,7 +101,7 @@ def handle_chat(
         reply=reply,
         stage=stage,
         hint=hint,
-        context=store.read(user_id)
+        context=store.read(storage_key)
     )
 
 
