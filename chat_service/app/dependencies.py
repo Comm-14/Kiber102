@@ -6,7 +6,6 @@ from functools import lru_cache
 from typing import List
 
 from ..config import settings
-from .dialog_tree import DialogManager
 from .llm import DreamInterpreter
 
 logger = logging.getLogger(__name__)
@@ -60,7 +59,10 @@ class SessionStateStore:
 
     def transfer_history(self, from_user_id: str, to_user_id: str) -> List[dict[str, str]]:
         """Переносит историю диалога от одного user_id к другому."""
-        history = self.read(from_user_id)
+        # Источник — всегда гостевая сессия (prefix guest:)
+        guest_key = f"guest:{from_user_id}"
+        user_key = f"user:{to_user_id}"
+        history = self.read(guest_key)
         if not history:
             return []
         
@@ -79,22 +81,23 @@ class SessionStateStore:
                 continue
             
             try:
-                self.append(to_user_id, user_msg, bot_msg)
+                # Сохраняем в контексте авторизованного пользователя (user:<id>)
+                self.append(user_key, user_msg, bot_msg)
                 transferred_count += 1
             except Exception as e:
                 logger.error(f"Failed to transfer history entry: {e}")
                 continue
         
         # Удаляем старую историю только если перенос прошел успешно
+        # Удаляем старую гостевую историю только если перенос прошел успешно
         if transferred_count > 0:
             try:
                 if self._redis:
-                    self._redis.delete(self._key(from_user_id))
+                    self._redis.delete(self._key(guest_key))
                 else:
-                    self._memory.pop(from_user_id, None)
+                    self._memory.pop(guest_key, None)
             except Exception as e:
                 logger.error(f"Failed to delete old history: {e}")
-        
         logger.info(f"Transferred {transferred_count}/{len(history)} messages from {from_user_id} to {to_user_id}")
         return history
 
@@ -106,4 +109,5 @@ def get_session_store() -> SessionStateStore:
 
 @lru_cache
 def get_interpreter() -> DreamInterpreter:
-    return DreamInterpreter(settings=settings, dialog_manager=DialogManager())
+    # Return interpreter configured to use DynamicDialogManager (LLM-driven)
+    return DreamInterpreter(settings=settings, dialog_manager=None, use_improved=False, use_dynamic=True)

@@ -12,9 +12,8 @@ from typing import List, Optional
 import httpx
 
 from ..config import settings as chat_settings
-from .dialog_tree import DialogManager, DialogStep
-from .dialog_chain import ImprovedDialogManager
 from .dynamic_dialog import DynamicDialogManager, DialogAction
+from typing import Any
 
 # Подавляем предупреждения о небезопасном SSL (только для разработки)
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -126,36 +125,24 @@ class OAuthTokenManager:
 class DreamInterpreter:
     """Wrapper that builds empathetic prompts and talks to GigaChat (optional)."""
 
-    def __init__(self, settings=chat_settings, dialog_manager: DialogManager | None = None, use_improved: bool = True, use_dynamic: bool = True) -> None:
+    def __init__(self, settings=chat_settings, dialog_manager: Any | None = None, use_improved: bool = False, use_dynamic: bool = True) -> None:
+        """Always use DynamicDialogManager (LLM-driven).
+
+        We keep the signature compatible but ignore other managers.
+        """
         self.settings = settings
-        # Используем динамический менеджер по умолчанию
-        if use_dynamic:
-            try:
-                self.dialog_manager = DynamicDialogManager()
-                self.use_dynamic = True
-                self.use_improved = False
-                logger.info("Using dynamic dialog manager with intent analysis")
-            except Exception as e:
-                logger.warning(f"Failed to initialize dynamic dialog manager: {e}, falling back to improved")
-                use_dynamic = False
-        
-        if not use_dynamic:
-            # Используем улучшенный менеджер диалогов
-            if use_improved:
-                try:
-                    self.dialog_manager = ImprovedDialogManager()
-                    self.use_improved = True
-                    self.use_dynamic = False
-                    logger.info("Using improved dialog manager with structured prompts")
-                except Exception as e:
-                    logger.warning(f"Failed to initialize improved dialog manager: {e}, falling back to basic")
-                    self.dialog_manager = dialog_manager or DialogManager()
-                    self.use_improved = False
-                    self.use_dynamic = False
-            else:
-                self.dialog_manager = dialog_manager or DialogManager()
-                self.use_improved = False
-                self.use_dynamic = False
+        # Force dynamic manager
+        try:
+            self.dialog_manager = dialog_manager or DynamicDialogManager()
+            self.use_dynamic = True
+            self.use_improved = False
+            logger.info("Using dynamic dialog manager (LLM-driven)")
+        except Exception as e:
+            # As a last resort, set dialog_manager to a new DynamicDialogManager
+            logger.error(f"Failed to initialize DynamicDialogManager: {e}")
+            self.dialog_manager = DynamicDialogManager()
+            self.use_dynamic = True
+            self.use_improved = False
         
         self.oauth_manager = OAuthTokenManager(settings)
 
@@ -193,11 +180,11 @@ class DreamInterpreter:
         history: List[dict[str, str]],
         previous_sessions: List[dict] | None = None,
         session_count: int = 0,
-    ) -> tuple[str, DialogStep | DialogAction]:
+    ) -> tuple[str, Any]:
         # Вычисляем возраст для персонализированного приветствия
         age = self._calculate_age(user_profile.get('birth_date'))
         
-        # Используем динамический менеджер, если доступен
+        # Используем динамический менеджер (единственный поддерживаемый режим)
         if self.use_dynamic and hasattr(self.dialog_manager, 'analyze_user_intent'):
             emotion = self._detect_emotion(message)
             # Анализируем намерения пользователя
@@ -215,9 +202,15 @@ class DreamInterpreter:
                 is_dream_related = any(keyword in msg_lower for keyword in dream_keywords) or len(history) > 0
             
             prompt = self.dialog_manager.build_dynamic_prompt(
-                action, user_profile, message, history, emotion, 
-                previous_sessions or [], age=age, is_dream_related=is_dream_related, 
-                session_count=session_count
+                action,
+                user_profile,
+                message,
+                history,
+                emotion,
+                previous_sessions or [],
+                age=age,
+                is_dream_related=is_dream_related,
+                session_count=session_count,
             )
             return prompt, action
         
@@ -447,7 +440,7 @@ class DreamInterpreter:
 
     def fallback_response(
         self,
-        step: DialogStep,
+        step: Any,
         message: str,
         user_profile: dict[str, str | None],
         history: List[dict[str, str]],
