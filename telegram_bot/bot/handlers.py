@@ -49,7 +49,6 @@ def auth_keyboard() -> ReplyKeyboardMarkup:
         resize_keyboard=True,
         one_time_keyboard=True,
         keyboard=[
-            [KeyboardButton(text="Поделиться номером", request_contact=True)],
             [KeyboardButton(text="Отмена")],
         ],
     )
@@ -200,7 +199,7 @@ def register_handlers(dp: Dispatcher, gateway: ApiGatewayClient, bot, default_bi
         manual_phone.add(message.from_user.id)
         await message.answer(
             "Вход в аккаунт 🔐\n\n"
-            "Поделись номером телефона из Telegram или отправь его текстом в формате +79991234567.\n\n"
+            "Отправь номер телефона текстом в формате +79991234567.\n\n"
             "Если у тебя ещё нет аккаунта, используй /register для регистрации.",
             reply_markup=auth_keyboard(),
         )
@@ -265,35 +264,7 @@ def register_handlers(dp: Dispatcher, gateway: ApiGatewayClient, bot, default_bi
         except Exception as e:
             await message.answer(f"❌ Ошибка при создании ссылки на оплату: {str(e)}")
 
-    @dp.message(F.content_type == "contact")
-    async def contact(message: Message) -> None:
-        if not message.contact or not message.contact.phone_number:
-            await message.answer("Не удалось получить номер телефона из контакта.")
-            return
-        
-        user_id = message.from_user.id
-        phone = message.contact.phone_number
-        
-        if user_id in pending_register and pending_register[user_id]["step"] == "phone":
-            try:
-                await handle_phone_register(message, phone, gateway, pending_register[user_id], pending_register)
-            except ValueError:
-                await message.answer(
-                    "❌ Неверный формат номера телефона.\n\n"
-                    "Поделись контактом из Telegram или отправь номер в формате +79991234567.",
-                    reply_markup=auth_keyboard(),
-                )
-            except Exception as e:
-                error_msg = str(e)
-                if "уже зарегистрирован" in error_msg or "already registered" in error_msg.lower():
-                    await message.answer("Пользователь с таким номером уже зарегистрирован. Используй /auth для входа.", reply_markup=ReplyKeyboardRemove())
-                else:
-                    await message.answer(f"❌ Ошибка при регистрации: {error_msg}", reply_markup=ReplyKeyboardRemove())
-                pending_register.pop(user_id, None)
-        else:
-            if user_id not in pending_auth:
-                pending_auth.add(user_id)
-            await handle_phone_auth(message, phone, gateway, pending_auth, manual_phone)
+    # Удалён обработчик контакта: ввод телефона допускается только вручную
 
     @dp.message(F.text.lower() == "отмена")
     async def cancel(message: Message) -> None:
@@ -328,7 +299,7 @@ def register_handlers(dp: Dispatcher, gateway: ApiGatewayClient, bot, default_bi
                 except ValueError:
                     await message.answer(
                         "❌ Неверный формат номера телефона.\n\n"
-                        "Поделись контактом из Telegram или отправь номер в формате +79991234567.",
+                        "Отправь номер в формате +79991234567.",
                         reply_markup=auth_keyboard(),
                     )
                 except Exception as e:
@@ -414,7 +385,19 @@ def register_handlers(dp: Dispatcher, gateway: ApiGatewayClient, bot, default_bi
             reg_data = pending_register[user_id]
             
             if reg_data["step"] == "name":
-                reg_data["data"]["name"] = message.text.strip()
+                name_text = (message.text or "").strip()
+                # Минимальная проверка имени: не должно состоять только из цифр
+                if not name_text or name_text.isdigit():
+                    await message.answer(
+                        "❌ Имя не может состоять только из цифр. Пожалуйста, введите имя буквами.",
+                        reply_markup=ReplyKeyboardMarkup(
+                            keyboard=[[KeyboardButton(text="Отмена")]],
+                            resize_keyboard=True,
+                            one_time_keyboard=True,
+                        ),
+                    )
+                    return
+                reg_data["data"]["name"] = name_text
                 reg_data["step"] = "birth_date"
                 await message.answer(
                     f"Отлично, {reg_data['data']['name']}! 👋\n\n"
@@ -452,7 +435,7 @@ def register_handlers(dp: Dispatcher, gateway: ApiGatewayClient, bot, default_bi
                     await message.answer(
                         f"Отлично! ✅\n\n"
                         f"Шаг 3 из 3: Номер телефона 📱\n\n"
-                        f"Поделись номером телефона из Telegram или отправь его текстом в формате:\n"
+                        f"Отправь номер телефона текстом в формате:\n"
                         f"• +79991234567\n"
                         f"• 89991234567\n"
                         f"• 9991234567",
@@ -501,13 +484,13 @@ def register_handlers(dp: Dispatcher, gateway: ApiGatewayClient, bot, default_bi
                     "• +79991234567\n"
                     "• 89991234567\n"
                     "• 9991234567\n\n"
-                    "Или поделись контактом из Telegram.",
+                    "Отправь номер вручную.",
                     reply_markup=auth_keyboard(),
                 )
             else:
                 await message.answer(
                     "❌ Ожидается номер телефона.\n\n"
-                    "Поделись номером телефона из Telegram или отправь его текстом в формате +79991234567.",
+                    "Отправь номер телефона текстом в формате +79991234567.",
                     reply_markup=auth_keyboard(),
                 )
             return
