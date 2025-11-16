@@ -20,7 +20,7 @@ function formatPhone(value) {
   return cleaned
 }
 
-export default function AuthForm({ onSuccess, isLoading }) {
+export default function AuthForm({ mode = 'login', onSuccess, isLoading, className = '' }) {
   const [form, setForm] = useState({
     phone: '',
     name: '',
@@ -54,16 +54,37 @@ export default function AuthForm({ onSuccess, isLoading }) {
       newErrors.phone = 'Введите корректный номер телефона (+7XXXXXXXXXX)'
     }
     
-    // Валидация даты рождения (если указана)
-    if (form.birth_date) {
-      const birthDate = new Date(form.birth_date)
-      const today = new Date()
-      const age = today.getFullYear() - birthDate.getFullYear()
+    // Для регистрации все поля обязательны
+    if (mode === 'register') {
+      if (!form.name || form.name.trim().length === 0) {
+        newErrors.name = 'Имя обязательно для регистрации'
+      }
       
-      if (birthDate > today) {
-        newErrors.birth_date = 'Дата рождения не может быть в будущем'
-      } else if (age > 120) {
-        newErrors.birth_date = 'Проверьте дату рождения'
+      if (!form.birth_date) {
+        newErrors.birth_date = 'Дата рождения обязательна для регистрации'
+      } else {
+        const birthDate = new Date(form.birth_date)
+        const today = new Date()
+        const age = today.getFullYear() - birthDate.getFullYear()
+        
+        if (birthDate > today) {
+          newErrors.birth_date = 'Дата рождения не может быть в будущем'
+        } else if (age > 120) {
+          newErrors.birth_date = 'Проверьте дату рождения'
+        }
+      }
+    } else {
+      // Для авторизации дата рождения необязательна, но валидируем если указана
+      if (form.birth_date) {
+        const birthDate = new Date(form.birth_date)
+        const today = new Date()
+        const age = today.getFullYear() - birthDate.getFullYear()
+        
+        if (birthDate > today) {
+          newErrors.birth_date = 'Дата рождения не может быть в будущем'
+        } else if (age > 120) {
+          newErrors.birth_date = 'Проверьте дату рождения'
+        }
       }
     }
     
@@ -114,11 +135,17 @@ export default function AuthForm({ onSuccess, isLoading }) {
   return (
     <form
       onSubmit={handleSubmit}
-      className="bg-slate-900/70 rounded-2xl p-6 space-y-4 shadow-xl border border-slate-800 max-w-md mx-auto"
+      className={`bg-slate-900/70 rounded-2xl p-6 space-y-4 shadow-xl border border-slate-800 w-full ${className}`}
     >
       <div className="text-center mb-4">
-        <h2 className="text-2xl font-semibold text-white mb-2">Добро пожаловать</h2>
-        <p className="text-sm text-slate-400">Войдите, чтобы начать интерпретацию снов</p>
+        <h2 className="text-2xl font-semibold text-white mb-2">
+          {mode === 'login' ? 'Вход в аккаунт' : 'Регистрация'}
+        </h2>
+        <p className="text-sm text-slate-400">
+          {mode === 'login' 
+            ? 'Введите номер телефона для входа' 
+            : 'Заполните форму для создания аккаунта'}
+        </p>
       </div>
 
       <div>
@@ -145,43 +172,56 @@ export default function AuthForm({ onSuccess, isLoading }) {
         <p className="text-xs text-slate-500 mt-1">Нужен только для сохранения ваших снов</p>
       </div>
 
-      <div>
-        <label className="block text-sm text-slate-300 mb-1">
-          Имя (необязательно)
-        </label>
-        <input
-          name="name"
-          value={form.name}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          placeholder="Как к вам обращаться?"
-          className="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-purple-500 transition-colors"
-        />
-        <p className="text-xs text-slate-500 mt-1">Помогает персонализировать общение</p>
-      </div>
+      {mode === 'register' && (
+        <>
+          <div>
+            <label className="block text-sm text-slate-300 mb-1">
+              Имя <span className="text-red-400">*</span>
+            </label>
+            <input
+              name="name"
+              required={mode === 'register'}
+              value={form.name}
+              onChange={handleChange}
+              onBlur={handleBlur}
+              placeholder="Как к вам обращаться?"
+              className={`w-full rounded-lg bg-slate-800 border px-3 py-2 focus:outline-none focus:ring-2 transition-colors ${
+                errors.name && touched.name
+                  ? 'border-red-500 focus:ring-red-500'
+                  : 'border-slate-700 focus:ring-purple-500'
+              }`}
+            />
+            {errors.name && touched.name && (
+              <p className="text-red-400 text-xs mt-1">{errors.name}</p>
+            )}
+            <p className="text-xs text-slate-500 mt-1">Помогает персонализировать общение</p>
+          </div>
 
-      <div>
-        <label className="block text-sm text-slate-300 mb-1">
-          Дата рождения (необязательно)
-        </label>
-        <input
-          type="date"
-          name="birth_date"
-          value={form.birth_date}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          max={new Date().toISOString().split('T')[0]}
-          className={`w-full rounded-lg bg-slate-800 border px-3 py-2 focus:outline-none focus:ring-2 transition-colors ${
-            errors.birth_date && touched.birth_date
-              ? 'border-red-500 focus:ring-red-500'
-              : 'border-slate-700 focus:ring-purple-500'
-          }`}
-        />
-        {errors.birth_date && touched.birth_date && (
-          <p className="text-red-400 text-xs mt-1">{errors.birth_date}</p>
-        )}
-        <p className="text-xs text-slate-500 mt-1">Используется для более точной интерпретации</p>
-      </div>
+          <div>
+            <label className="block text-sm text-slate-300 mb-1">
+              Дата рождения <span className="text-red-400">*</span>
+            </label>
+            <input
+              type="date"
+              name="birth_date"
+              required={mode === 'register'}
+              value={form.birth_date}
+              onChange={handleChange}
+              onBlur={handleBlur}
+              max={new Date().toISOString().split('T')[0]}
+              className={`w-full rounded-lg bg-slate-800 border px-3 py-2 focus:outline-none focus:ring-2 transition-colors ${
+                errors.birth_date && touched.birth_date
+                  ? 'border-red-500 focus:ring-red-500'
+                  : 'border-slate-700 focus:ring-purple-500'
+              }`}
+            />
+            {errors.birth_date && touched.birth_date && (
+              <p className="text-red-400 text-xs mt-1">{errors.birth_date}</p>
+            )}
+            <p className="text-xs text-slate-500 mt-1">Используется для более точной интерпретации</p>
+          </div>
+        </>
+      )}
 
       <button
         type="submit"
@@ -191,10 +231,10 @@ export default function AuthForm({ onSuccess, isLoading }) {
         {isLoading ? (
           <span className="flex items-center justify-center gap-2">
             <span className="animate-spin">⏳</span>
-            Вход...
+            {mode === 'login' ? 'Вход...' : 'Регистрация...'}
           </span>
         ) : (
-          'Войти в сонник'
+          mode === 'login' ? 'Войти в сонник' : 'Зарегистрироваться'
         )}
       </button>
 

@@ -31,17 +31,6 @@ function DialogProgress({ currentStage }) {
   )
 }
 
-function SmartHints({ hint, messageCount }) {
-  if (!hint || messageCount === 0) return null
-  
-  return (
-    <div className="bg-slate-800/50 rounded-lg p-3 mt-2 text-sm text-slate-300 border border-slate-700">
-      <span className="text-purple-400 mr-2">💡</span>
-      {hint}
-    </div>
-  )
-}
-
 function TypingIndicator() {
   return (
     <div className="flex justify-start">
@@ -61,9 +50,10 @@ export default function ChatWindow({
   onSend,
   disabled,
   onUploadAudio,
-  lastBotReply,
-  onRequestTts,
-  onPay,
+  onPlayVoice,
+  onStopVoice,
+  playingMessageId,
+  voiceLoadingId,
   currentStage,
   hint
 }) {
@@ -96,62 +86,90 @@ export default function ChatWindow({
       {messages.length > 0 && <DialogProgress currentStage={currentStageValue} />}
       
       <div className="flex-1 overflow-y-auto space-y-4 pr-2">
-        {messages.map((msg, idx) => (
-          <div key={idx} className={`flex ${msg.role === 'bot' ? 'justify-start' : 'justify-end'}`}>
-            <div
-              className={`rounded-2xl px-4 py-3 max-w-[80%] ${
-                msg.role === 'bot'
-                  ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white'
-                  : 'bg-slate-800 text-slate-100'
-              }`}
-            >
-              <p className="text-sm text-slate-300 mb-1">{msg.meta}</p>
-              <p>{msg.text}</p>
+        {messages.map((msg, idx) => {
+          const isBot = msg.role === 'bot'
+          const isPlaying = playingMessageId === msg.id
+          const isLoading = voiceLoadingId === msg.id
+
+          return (
+            <div key={msg.id || idx} className={`flex ${isBot ? 'justify-start' : 'justify-end'}`}>
+              <div
+                className={`rounded-2xl px-4 py-3 max-w-[80%] ${
+                  isBot
+                    ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white'
+                    : 'bg-slate-800 text-slate-100'
+                }`}
+              >
+                <p className="text-sm text-slate-300 mb-1">{msg.meta}</p>
+                <p>{msg.text}</p>
+                {isBot && (
+                  <div className="mt-3 flex items-center gap-2 text-xs text-white/80">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isPlaying
+                          ? onStopVoice && onStopVoice()
+                          : onPlayVoice && onPlayVoice(msg)
+                      }
+                      disabled={disabled || isLoading}
+                      className={`inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/30 transition ${
+                        isPlaying ? 'bg-white text-slate-900' : 'bg-white/10 hover:bg-white/20'
+                      }`}
+                      aria-label={
+                        isPlaying
+                          ? 'Остановить озвучку'
+                          : isLoading
+                            ? 'Озвучка загружается'
+                            : 'Озвучить ответ'
+                      }
+                    >
+                      {isLoading ? '…' : isPlaying ? '■' : '▶'}
+                    </button>
+                    <span className="text-white/70">
+                      {isLoading ? 'Подготовка аудио...' : isPlaying ? 'Идет озвучка' : 'Озвучить ответ'}
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
         {disabled && <TypingIndicator />}
         {messages.length === 0 && (
           <p className="text-center text-slate-500">Поделись сном — я подскажу, что он может значить.</p>
         )}
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-6 space-y-3">
-        <SmartHints hint={hint} messageCount={messages.length} />
-        <textarea
-          ref={inputRef}
-          rows={3}
-          className="w-full rounded-2xl bg-slate-950/70 border border-slate-800 px-4 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-          placeholder="«Мне приснился океан...»"
-          disabled={disabled}
-        />
-        <div className="flex flex-wrap gap-3 items-center">
-          <button
-            type="submit"
-            disabled={disabled}
-            className="bg-gradient-to-r from-purple-500 to-indigo-500 text-white px-6 py-2 rounded-2xl font-semibold disabled:opacity-50 transition-all hover:opacity-90"
-          >
-            {disabled ? 'Отправка...' : 'Отправить'}
-          </button>
-          <label className="text-sm text-slate-400 cursor-pointer hover:text-slate-200 transition-colors">
-            🎤 Загрузить аудио
-            <input type="file" accept="audio/*" hidden onChange={onUploadAudio} />
-          </label>
-          <button
-            type="button"
-            onClick={() => onRequestTts(lastBotReply)}
-            className="text-sm text-slate-300 underline disabled:opacity-40 hover:text-purple-400 transition-colors"
-            disabled={!lastBotReply || disabled}
-          >
-            🔊 Озвучить ответ
-          </button>
-          <button 
-            type="button" 
-            onClick={onPay} 
-            className="text-sm text-emerald-400 underline hover:text-emerald-300 transition-colors"
-          >
-            💚 Поддержать проект
-          </button>
+      <form onSubmit={handleSubmit} className="mt-6">
+        <div className="flex flex-wrap gap-3 items-end">
+          <div className="flex-1 min-w-[220px]">
+            <textarea
+              ref={inputRef}
+              rows={3}
+              className="w-full rounded-2xl bg-slate-950/70 border border-slate-800 px-4 py-3 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
+              placeholder="«Мне приснился океан...»"
+              disabled={disabled}
+            />
+          </div>
+          <div className="flex gap-3">
+            <button
+              type="submit"
+              disabled={disabled}
+              className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-r from-purple-500 via-indigo-500 to-blue-500 text-2xl text-white disabled:opacity-40 transition hover:shadow-lg"
+              aria-label="Отправить текст"
+            >
+              {disabled ? '…' : '📤'}
+            </button>
+            <label
+              className={`flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-700 bg-slate-900/70 text-xl cursor-pointer transition hover:border-purple-400 ${
+                disabled ? 'opacity-40 pointer-events-none' : ''
+              }`}
+              aria-label="Отправить голосовое сообщение"
+            >
+              🎙️
+              <input type="file" accept="audio/*" hidden onChange={onUploadAudio} disabled={disabled} />
+            </label>
+          </div>
         </div>
       </form>
     </div>

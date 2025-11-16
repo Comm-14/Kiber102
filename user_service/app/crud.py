@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Iterable, Optional
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from . import models
@@ -62,3 +62,9 @@ def list_sessions(db: Session, user_id: int, limit: int = 20) -> list[models.Dre
         .limit(limit)
     )
     return db.execute(stmt).scalars().all()
+
+
+def delete_sessions(db: Session, user_id: int) -> None:
+    stmt = delete(models.DreamSession).where(models.DreamSession.user_id == user_id)
+    db.execute(stmt)
+    db.commit()

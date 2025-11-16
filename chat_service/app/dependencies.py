@@ -44,6 +44,12 @@ class SessionStateStore:
         history.insert(0, entry)
         del history[self.max_messages :]
 
+    def clear(self, user_id: str) -> None:
+        if self._redis:
+            self._redis.delete(self._key(user_id))
+            return
+        self._memory.pop(user_id, None)
+
 
 @lru_cache
 def get_session_store() -> SessionStateStore:

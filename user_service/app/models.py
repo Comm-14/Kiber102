@@ -41,8 +41,16 @@ class UserBase(BaseModel):
     birth_date: Optional[date] = None
 
 
-class UserCreate(UserBase):
-    pass
+class UserLogin(BaseModel):
+    """Модель для авторизации - только телефон"""
+    phone: str = Field(..., min_length=5, max_length=20)
+
+
+class UserCreate(BaseModel):
+    """Модель для регистрации - все поля обязательные"""
+    phone: str = Field(..., min_length=5, max_length=20)
+    name: str = Field(..., min_length=1, max_length=255)
+    birth_date: date = Field(...)
 
 
 class UserRead(UserBase):

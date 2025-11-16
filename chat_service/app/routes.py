@@ -92,3 +92,11 @@ def handle_tts(payload: TtsRequest) -> TtsResponse:
     """Синтезирует речь из текста."""
     audio_base64 = synthesize_speech(payload.text, lang=payload.lang, slow=payload.slow)
     return TtsResponse(audio_base64=audio_base64, format="mp3")
+
+
+@router.delete("/sessions/{user_id}", status_code=204)
+def clear_session_history(
+    user_id: int,
+    store=Depends(get_session_store),
+) -> None:
+    store.clear(str(user_id))

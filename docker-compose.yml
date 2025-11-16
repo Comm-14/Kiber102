@@ -48,6 +48,7 @@ services:
       USER_SERVICE_URL: http://user_service:8001
       CHAT_SERVICE_URL: http://chat_service:8002
       PAYMENT_SERVICE_URL: http://payment_service:8003
+      API_PUBLIC_BASE_URL: http://localhost:8000
     depends_on:
       - user_service
       - chat_service
@@ -70,6 +71,7 @@ services:
     environment:
       BOT_TOKEN: ${BOT_TOKEN:-dummy}
       API_GATEWAY_URL: http://api_gateway:8000
+      TELEGRAM_PUBLIC_BASE_URL: http://localhost:8000
     depends_on:
       - api_gateway
 

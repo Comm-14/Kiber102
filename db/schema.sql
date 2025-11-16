@@ -22,5 +22,6 @@ CREATE TABLE IF NOT EXISTS payments (
     amount NUMERIC(10,2) NOT NULL,
     description TEXT,
     status VARCHAR(20) DEFAULT 'pending',
-    created_at TIMESTAMP DEFAULT NOW()
+    created_at TIMESTAMP DEFAULT NOW(),
+    paid_at TIMESTAMP
 );

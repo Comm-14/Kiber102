@@ -1,10 +1,22 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import AuthForm from '../components/AuthForm'
+import React, { useEffect, useRef, useState } from 'react'
 import ChatWindow from '../components/ChatWindow'
 import { api, setAuthToken } from '../services/api'
+import { useNavigate } from 'react-router-dom'
+
+const GUEST_MESSAGES_KEY = 'dream_guest_messages'
+const GUEST_STAGE_KEY = 'dream_guest_stage'
+const GUEST_HINT_KEY = 'dream_guest_hint'
+const GUEST_DEFAULT_NAME = 'Гость'
+const createGuestSessionId = () => `guest_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+const generateMessageId = () => `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+const withMessageId = (message) => {
+  if (!message) return null
+  return message.id ? message : { ...message, id: generateMessageId() }
+}
+const applyMessageIds = (items = []) => items.map((msg) => withMessageId(msg)).filter(Boolean)
 
 // Компонент для гостевой формы (имя и дата рождения)
-function GuestProfileForm({ onSubmit, onSkip }) {
+function GuestProfileForm({ onSubmit, onSkip, className = '' }) {
   const [form, setForm] = useState({
     name: '',
     birth_date: ''
@@ -68,7 +80,7 @@ function GuestProfileForm({ onSubmit, onSkip }) {
   }
 
   return (
-    <div className="bg-slate-900/70 rounded-2xl p-6 space-y-4 shadow-xl border border-slate-800 max-w-md mx-auto">
+    <div className={`bg-slate-900/70 rounded-2xl p-6 space-y-4 shadow-xl border border-slate-800 w-full ${className}`}>
       <div className="text-center mb-4">
         <h2 className="text-2xl font-semibold text-white mb-2">Попробуй без регистрации</h2>
         <p className="text-sm text-slate-400">Укажи имя и дату рождения для персонализированного общения</p>
@@ -167,7 +179,247 @@ function RegistrationPrompt({ onRegister, onDismiss }) {
   )
 }
 
+const STAGE_LABELS = {
+  greeting: 'Приветствие',
+  exploration: 'Исследование деталей',
+  analysis: 'Анализ образов',
+  closing: 'Завершение и рекомендации'
+}
+
+const STAGE_DESCRIPTIONS = {
+  greeting: 'Делимся контекстом, чтобы ИИ уловил настроение и тему сна.',
+  exploration: 'Уточняем сюжет и эмоции, собираем детали для интерпретации.',
+  analysis: 'ИИ сопоставляет символы и опыт, чтобы подсказать возможные смыслы.',
+  closing: 'Получаем вывод и практические шаги для осознанного пробуждения.'
+}
+
+function ExperienceHighlights({ currentStage, hint, isGuest, messageCount, onRequestAuth }) {
+  const stageLabel = STAGE_LABELS[currentStage] || 'Старт диалога'
+  const stageDescription =
+    STAGE_DESCRIPTIONS[currentStage] ||
+    'Расскажи первый сон и получи индивидуальную интерпретацию за минуту.'
+
+  return (
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="bg-slate-900/60 rounded-2xl border border-slate-800 p-4">
+        <p className="text-xs uppercase tracking-[0.2em] text-slate-500 mb-2">Текущий этап</p>
+        <p className="text-lg font-semibold text-white mb-1">{stageLabel}</p>
+        <p className="text-sm text-slate-400">{stageDescription}</p>
+      </div>
+
+      <div className="bg-slate-900/60 rounded-2xl border border-slate-800 p-4">
+        <p className="text-xs uppercase tracking-[0.2em] text-slate-500 mb-2">Умная подсказка</p>
+        <p className={`text-sm ${hint ? 'text-slate-200' : 'text-slate-500'}`}>
+          {hint || 'Подсказка появится после первого ответа ИИ.'}
+        </p>
+      </div>
+
+      <div className="bg-gradient-to-br from-purple-600/40 via-indigo-600/30 to-slate-900 rounded-2xl border border-purple-500/30 p-4">
+        <p className="text-xs uppercase tracking-[0.3em] text-white/60 mb-2">Режим</p>
+        <p className="text-lg font-semibold text-white">
+          {isGuest ? 'Гостевой доступ' : 'Личный кабинет'}
+        </p>
+        <p className="text-sm text-white/80 mt-1">
+          {isGuest
+            ? 'Сохрани прогресс, чтобы не потерять интерпретации.'
+            : 'История снов синхронизирована и доступна с любого устройства.'}
+        </p>
+        {isGuest && (
+          <button
+            onClick={onRequestAuth}
+            className="mt-3 inline-flex items-center gap-2 bg-white/10 hover:bg-white/20 text-white text-sm font-medium px-4 py-2 rounded-xl transition"
+          >
+            <span>Сохранить прогресс</span>
+            <span aria-hidden>→</span>
+          </button>
+        )}
+        <p className="text-xs text-white/60 mt-4">{messageCount || 0} сообщений в текущей сессии</p>
+      </div>
+    </div>
+  )
+}
+
+function MobileInsightCard({ currentStage, hint, isGuest, onRequestAuth }) {
+  const stageLabel = STAGE_LABELS[currentStage] || 'Старт диалога'
+  return (
+    <div className="lg:hidden bg-slate-900/60 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
+      <div>
+        <p className="text-xs uppercase tracking-[0.3em] text-slate-500 mb-1">Сейчас</p>
+        <p className="text-lg font-semibold text-white">{stageLabel}</p>
+      </div>
+      <p className="text-sm text-slate-300 flex items-start gap-2">
+        <span className="text-purple-400">💡</span>
+        {hint || 'Подсказка появится после первого ответа ИИ.'}
+      </p>
+      {isGuest && (
+        <button
+          onClick={onRequestAuth}
+          className="self-start bg-white/10 hover:bg-white/20 text-white text-sm font-medium px-4 py-2 rounded-xl transition"
+        >
+          Сохранить прогресс
+        </button>
+      )}
+    </div>
+  )
+}
+
+function ProfileSidebar({
+  open,
+  onClose,
+  user,
+  guestProfile,
+  isGuest,
+  onSupport,
+  onClearChat,
+  canClear,
+  onLogout,
+  onLogin,
+  loading
+}) {
+  const displayName = user?.name || guestProfile?.name || GUEST_DEFAULT_NAME
+  const displayBirth = user?.birth_date || guestProfile?.birth_date || '—'
+  const displayMode = isGuest ? 'Гостевой режим' : 'Личный кабинет'
+
+  return (
+    <>
+      <div
+        className={`fixed inset-0 bg-slate-950/70 backdrop-blur-sm transition-opacity ${open ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+        onClick={onClose}
+      />
+      <aside
+        className={`fixed top-0 right-0 h-full w-full max-w-sm bg-slate-950 border-l border-slate-800 shadow-2xl transition-transform duration-300 ${
+          open ? 'translate-x-0' : 'translate-x-full'
+        }`}
+      >
+        <div className="flex h-full flex-col p-6 gap-6">
+          <div className="flex items-center justify-between">
+            <p className="text-sm uppercase tracking-[0.3em] text-slate-500">Профиль</p>
+            <button
+              onClick={onClose}
+              className="text-slate-400 hover:text-white transition"
+              aria-label="Закрыть панель"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <div className="h-14 w-14 rounded-full bg-slate-900 border border-slate-700 flex items-center justify-center text-2xl">
+              👤
+            </div>
+            <div>
+              <p className="text-lg text-white font-semibold">{displayName}</p>
+              <p className="text-sm text-slate-400">{displayMode}</p>
+            </div>
+          </div>
+
+          <div className="space-y-3 text-sm text-slate-300">
+            <div className="flex justify-between">
+              <span className="text-slate-500">Дата рождения</span>
+              <span>{displayBirth}</span>
+            </div>
+            {!isGuest && (
+              <div className="flex justify-between">
+                <span className="text-slate-500">Телефон</span>
+                <span>{user?.phone || '—'}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-auto space-y-3">
+            <button
+              onClick={onSupport}
+              className="w-full rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-400 px-4 py-3 text-emerald-950 font-semibold hover:brightness-110 transition"
+            >
+              💚 Поддержать проект
+            </button>
+            <button
+              onClick={onClearChat}
+              disabled={!canClear || loading}
+              className="w-full rounded-2xl border border-slate-700 px-4 py-3 text-slate-200 hover:border-slate-500 transition disabled:opacity-40 disabled:pointer-events-none"
+            >
+              🧹 Очистить диалог
+            </button>
+            {isGuest ? (
+              <button
+                onClick={onLogin}
+                className="w-full rounded-2xl border border-purple-500 px-4 py-3 text-purple-200 hover:bg-purple-500/10 transition"
+              >
+                Войти / Зарегистрироваться
+              </button>
+            ) : (
+              <button
+                onClick={onLogout}
+                className="w-full rounded-2xl border border-slate-700 px-4 py-3 text-slate-300 hover:border-red-500 hover:text-red-400 transition"
+              >
+                Выйти
+              </button>
+            )}
+          </div>
+        </div>
+      </aside>
+    </>
+  )
+}
+
+function ChatPreview({ onStartGuest, onShowAuth }) {
+  const previewMessages = [
+    { role: 'user', meta: 'Ты', text: 'Мне приснился океан и я не мог добраться до берега.' },
+    {
+      role: 'bot',
+      meta: 'ИИ Сонник · Анализ',
+      text: 'Океан часто отражает эмоции. Чувство беспомощности может намекать на усталость или страх перемен.'
+    }
+  ]
+
+  return (
+    <div className="flex flex-col h-full bg-slate-900/40 rounded-3xl border border-slate-800 p-6">
+      <div className="flex-1 space-y-4">
+        <div className="text-sm text-slate-400">Посмотри, как выглядит диалог</div>
+        <div className="space-y-3">
+          {previewMessages.map((msg, idx) => (
+            <div key={idx} className={`flex ${msg.role === 'bot' ? 'justify-start' : 'justify-end'}`}>
+              <div
+                className={`rounded-2xl px-4 py-3 max-w-[80%] ${
+                  msg.role === 'bot'
+                    ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white'
+                    : 'bg-slate-800 text-slate-100'
+                }`}
+              >
+                <p className="text-xs text-slate-300 mb-1">{msg.meta}</p>
+                <p className="text-sm">{msg.text}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-6 bg-slate-950/60 border border-slate-800 rounded-2xl p-4">
+        <p className="text-base font-semibold text-white mb-1">Готов начать?</p>
+        <p className="text-sm text-slate-400 mb-4">
+          Поделись сном в гостевом режиме или войди, чтобы сохранять историю.
+        </p>
+        <div className="flex flex-wrap gap-3">
+          <button
+            onClick={onStartGuest}
+            className="flex-1 min-w-[140px] bg-gradient-to-r from-purple-500 to-indigo-500 text-white px-4 py-2 rounded-xl font-medium hover:opacity-90 transition"
+          >
+            Попробовать
+          </button>
+          <button
+            onClick={onShowAuth}
+            className="flex-1 min-w-[140px] bg-slate-800 border border-slate-700 text-slate-100 px-4 py-2 rounded-xl font-medium hover:bg-slate-700 transition"
+          >
+            Войти
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function Home() {
+  const navigate = useNavigate()
   const [user, setUser] = useState(null)
   const [token, setToken] = useState(null)
   const [messages, setMessages] = useState([])
@@ -180,13 +432,74 @@ export default function Home() {
   const [guestProfile, setGuestProfile] = useState(null)
   const [showGuestForm, setShowGuestForm] = useState(false)
   const [showRegistrationPrompt, setShowRegistrationPrompt] = useState(false)
-  const [showAuthForm, setShowAuthForm] = useState(false)
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false)
+  const [playingMessageId, setPlayingMessageId] = useState(null)
+  const [voiceLoadingId, setVoiceLoadingId] = useState(null)
+  const audioRef = useRef(null)
+  const stopVoicePlayback = () => {
+    if (audioRef.current) {
+      audioRef.current.pause()
+      audioRef.current.currentTime = 0
+      audioRef.current = null
+    }
+    setPlayingMessageId(null)
+    setVoiceLoadingId(null)
+  }
+
+  const resetGuestSession = () => {
+    const newId = createGuestSessionId()
+    localStorage.setItem('dream_guest_session_id', newId)
+    setGuestSessionId(newId)
+  }
+
+  const clearGuestStorage = () => {
+    localStorage.removeItem(GUEST_MESSAGES_KEY)
+    localStorage.removeItem(GUEST_STAGE_KEY)
+    localStorage.removeItem(GUEST_HINT_KEY)
+  }
+
+  const resetConversationState = () => {
+    stopVoicePlayback()
+    setMessages([])
+    setCurrentStage(null)
+    setHint(null)
+    setShowRegistrationPrompt(false)
+  }
+
+  const restoreGuestConversation = () => {
+    try {
+      const storedMessages = localStorage.getItem(GUEST_MESSAGES_KEY)
+      if (storedMessages) {
+        const parsed = JSON.parse(storedMessages)
+        if (Array.isArray(parsed)) {
+          setMessages(applyMessageIds(parsed))
+        }
+      }
+    } catch (err) {
+      console.error('Не удалось восстановить гостевой диалог:', err)
+      localStorage.removeItem(GUEST_MESSAGES_KEY)
+    }
+
+    const storedStage = localStorage.getItem(GUEST_STAGE_KEY)
+    if (storedStage) {
+      setCurrentStage(storedStage)
+    }
+
+    const storedHint = localStorage.getItem(GUEST_HINT_KEY)
+    if (storedHint) {
+      setHint(storedHint)
+    }
+  }
+
+  useEffect(() => {
+    return () => stopVoicePlayback()
+  }, [])
 
   // Генерируем или загружаем guest_session_id
   useEffect(() => {
     let sessionId = localStorage.getItem('dream_guest_session_id')
     if (!sessionId) {
-      sessionId = `guest_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+      sessionId = createGuestSessionId()
       localStorage.setItem('dream_guest_session_id', sessionId)
     }
     setGuestSessionId(sessionId)
@@ -213,8 +526,31 @@ export default function Home() {
     } else {
       // Если нет авторизации, показываем чат в гостевом режиме
       setIsGuest(true)
+      restoreGuestConversation()
     }
   }, [])
+
+  useEffect(() => {
+    if (!isGuest) return
+
+    if (messages.length > 0) {
+      localStorage.setItem(GUEST_MESSAGES_KEY, JSON.stringify(messages))
+    } else {
+      localStorage.removeItem(GUEST_MESSAGES_KEY)
+    }
+
+    if (currentStage) {
+      localStorage.setItem(GUEST_STAGE_KEY, currentStage)
+    } else {
+      localStorage.removeItem(GUEST_STAGE_KEY)
+    }
+
+    if (hint) {
+      localStorage.setItem(GUEST_HINT_KEY, hint)
+    } else {
+      localStorage.removeItem(GUEST_HINT_KEY)
+    }
+  }, [messages, isGuest, currentStage, hint])
 
   const fetchSessions = async () => {
     if (isGuest) return // Для гостей не загружаем сессии
@@ -228,7 +564,7 @@ export default function Home() {
           { role: 'user', text: session.message, meta: 'Ты' },
           { role: 'bot', text: session.response, meta: `ИИ Сонник · ${session.mood}` }
         ])
-      setMessages(mapped)
+      setMessages(applyMessageIds(mapped))
       
       // Устанавливаем текущий этап из последней сессии
       if (data.length > 0) {
@@ -250,35 +586,11 @@ export default function Home() {
     }
   }
 
-  const handleLogin = async (form) => {
-    try {
-      setLoading(true)
-      setError(null)
-      const { data } = await api.post('/auth/login', form)
-      
-      // Сохраняем токен и пользователя
-      const token = data.token
-      setToken(token)
-      setUser(data.user)
-      setIsGuest(false)
-      
-      // Устанавливаем токен в axios и сохраняем
-      setAuthToken(token)
-      localStorage.setItem('dream_user', JSON.stringify(data.user))
-      
-      // Загружаем сессии
-      await fetchSessions()
-      setShowAuthForm(false)
-    } catch (err) {
-      console.error('Ошибка входа:', err)
-      setError(err.response?.data?.detail || 'Не удалось войти. Проверьте данные и попробуйте ещё раз.')
-    } finally {
-      setLoading(false)
-    }
-  }
-
   const handleGuestProfileSubmit = (profile) => {
-    setGuestProfile(profile)
+    setGuestProfile({
+      name: profile.name || null,
+      birth_date: profile.birth_date || null
+    })
     setShowGuestForm(false)
     // Сохраняем в localStorage
     if (profile.name) {
@@ -297,7 +609,8 @@ export default function Home() {
   const handleSend = async (text) => {
     setError(null)
     setLoading(true)
-    setMessages((prev) => [...prev, { role: 'user', text, meta: 'Ты' }])
+    const userMessage = withMessageId({ role: 'user', text, meta: 'Ты' })
+    setMessages((prev) => [...prev, userMessage])
     try {
       const payload = {
         message: text
@@ -305,11 +618,15 @@ export default function Home() {
       
       if (isGuest) {
         payload.guest_session_id = guestSessionId
-        payload.guest_profile = guestProfile
+        payload.guest_profile = {
+          name: GUEST_DEFAULT_NAME,
+          birth_date: guestProfile?.birth_date || null
+        }
       }
       
       const { data } = await api.post('/chat', payload)
-      setMessages((prev) => [...prev, { role: 'bot', text: data.reply, meta: `ИИ Сонник · ${data.stage}` }])
+      const botMessage = withMessageId({ role: 'bot', text: data.reply, meta: `ИИ Сонник · ${data.stage}` })
+      setMessages((prev) => [...prev, botMessage])
       setCurrentStage(data.stage)
       setHint(data.hint)
       
@@ -341,17 +658,45 @@ export default function Home() {
     event.target.value = ''
   }
 
-  const handleTts = async (text) => {
-    if (!text) return
-    const { data } = await api.post('/tts', { text })
-    const audio = new Audio(`data:audio/mp3;base64,${data.audio_base64}`)
-    audio.play()
+  const handlePlayVoice = async (message) => {
+    if (!message?.text) return
+
+    if (playingMessageId === message.id) {
+      stopVoicePlayback()
+      return
+    }
+
+    setVoiceLoadingId(message.id)
+
+    try {
+      if (audioRef.current) {
+        audioRef.current.pause()
+        audioRef.current.currentTime = 0
+        audioRef.current = null
+        setPlayingMessageId(null)
+      }
+      const { data } = await api.post('/tts', { text: message.text })
+      const audio = new Audio(`data:audio/mp3;base64,${data.audio_base64}`)
+      audioRef.current = audio
+      audio.onended = () => stopVoicePlayback()
+      setPlayingMessageId(message.id)
+      setVoiceLoadingId(null)
+      await audio.play()
+    } catch (err) {
+      console.error('Ошибка озвучки:', err)
+      setError('Не удалось озвучить ответ. Попробуйте позже.')
+      stopVoicePlayback()
+    }
+  }
+
+  const handleStopVoice = () => {
+    stopVoicePlayback()
   }
 
   const handlePay = async () => {
     if (isGuest) {
       setError('Для поддержки проекта необходимо войти в систему.')
-      setShowAuthForm(true)
+      navigate('/auth')
       return
     }
     const amount = prompt('Сумма поддержки, ₽', '199')
@@ -360,125 +705,234 @@ export default function Home() {
     window.open(data.payment_url, '_blank', 'noopener')
   }
 
+  const handleClearChat = async () => {
+    if (messages.length === 0 && !hint && !showRegistrationPrompt) return
+    const confirmed = window.confirm('Очистить текущий диалог? История будет потеряна.')
+    if (!confirmed) return
+
+    setError(null)
+
+    if (isGuest) {
+      resetConversationState()
+      clearGuestStorage()
+      resetGuestSession()
+      return
+    }
+
+    try {
+      setLoading(true)
+      await api.delete('/sessions')
+      resetConversationState()
+      clearGuestStorage()
+      await fetchSessions()
+    } catch (err) {
+      console.error('Не удалось очистить историю:', err)
+      setError('Не удалось очистить историю. Попробуйте позже.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const handleLogout = () => {
     // Очищаем токен и данные пользователя
     localStorage.removeItem('dream_token')
     localStorage.removeItem('dream_user')
-    // Не удаляем phone, name, birth_date - они нужны для автозаполнения формы
+    localStorage.removeItem('dream_name')
+    localStorage.removeItem('dream_birth_date')
+    clearGuestStorage()
     setToken(null)
     setUser(null)
     setIsGuest(true)
-    setMessages([])
-    setCurrentStage(null)
-    setHint(null)
+    resetConversationState()
     setError(null)
     setAuthToken(null)
+    setGuestProfile({ name: null, birth_date: null })
+    resetGuestSession()
+  }
+
+  const openGuestPanel = () => {
+    setShowGuestForm(true)
+  }
+
+  const goToAuthPage = () => {
+    setShowGuestForm(false)
+    navigate('/auth')
   }
 
   const handleStartGuest = () => {
-    setShowGuestForm(true)
+    openGuestPanel()
   }
 
   const handleRegisterFromPrompt = () => {
     setShowRegistrationPrompt(false)
-    setShowAuthForm(true)
+    goToAuthPage()
   }
-
-  const lastBotReply = useMemo(() => {
-    const reversed = [...messages].reverse()
-    return reversed.find((msg) => msg.role === 'bot')?.text
-  }, [messages])
 
   // Определяем, что показывать
   const showChat = token || isGuest
-  const showWelcome = !showChat && !showGuestForm && !showAuthForm
+  const showWelcome = !showChat && !showGuestForm
+  const canClearConversation = messages.length > 0 || !!hint || showRegistrationPrompt
 
   return (
-    <section className="max-w-5xl mx-auto py-12 px-4 space-y-8">
-      <header className="text-center space-y-2 relative">
-        {token && (
-          <button
-            onClick={handleLogout}
-            className="absolute top-0 right-0 text-sm text-slate-400 hover:text-slate-200 transition-colors underline"
-          >
-            Выйти
-          </button>
-        )}
-        {isGuest && !token && (
-          <button
-            onClick={() => setShowAuthForm(true)}
-            className="absolute top-0 right-0 text-sm text-slate-400 hover:text-slate-200 transition-colors underline"
-          >
-            Войти
-          </button>
-        )}
-        <p className="uppercase tracking-[0.3em] text-sm text-slate-500">ИИ Сонник</p>
-        <h1 className="text-4xl font-semibold text-white">Осознанные интерпретации снов</h1>
-        <p className="text-slate-400">Психологическая поддержка с данными о тебе и твоих снах.</p>
-      </header>
-
-      {error && <div className="bg-red-500/10 border border-red-500/40 text-red-200 px-4 py-2 rounded-xl">{error}</div>}
-
-      {showRegistrationPrompt && (
-        <RegistrationPrompt
-          onRegister={handleRegisterFromPrompt}
-          onDismiss={() => setShowRegistrationPrompt(false)}
-        />
-      )}
-
-      {showWelcome && (
-        <div className="space-y-4">
-          <div className="bg-slate-900/70 rounded-2xl p-8 space-y-6 shadow-xl border border-slate-800 max-w-md mx-auto text-center">
-            <h2 className="text-2xl font-semibold text-white mb-2">Добро пожаловать</h2>
-            <p className="text-slate-400 mb-6">
-              Начни интерпретацию снов прямо сейчас или войди, чтобы сохранить историю
-            </p>
-            <div className="space-y-3">
+    <>
+    <section className="max-w-6xl h-full mx-auto py-6 px-4 overflow-y-auto lg:overflow-hidden">
+      <div className="flex flex-col gap-8 lg:grid lg:grid-cols-[1.15fr_0.85fr] lg:items-start lg:h-full lg:overflow-hidden">
+        <div className="order-2 lg:order-1 space-y-6 lg:overflow-y-auto lg:pr-4">
+          <header className="relative overflow-hidden rounded-3xl border border-slate-800 bg-slate-950/70 p-6 sm:p-8">
+            <div className="absolute inset-0 bg-gradient-to-br from-indigo-900/40 via-slate-950 to-slate-950 pointer-events-none" aria-hidden />
+            <div className="relative z-10 text-center space-y-3">
+              <p className="uppercase tracking-[0.25em] text-[0.7rem] text-slate-400">ИИ Сонник</p>
+              <h1 className="text-3xl sm:text-4xl font-semibold text-white">Осознанные интерпретации снов</h1>
+              <p className="text-slate-400 max-w-2xl mx-auto text-sm sm:text-base">
+                Помогаем расшифровать эмоции и найти опору в реальности. Делись снами голосом или текстом — мы поддержим 24/7.
+              </p>
+              <div className="flex flex-wrap justify-center gap-2 sm:gap-3 pt-3 text-[0.65rem] sm:text-xs uppercase tracking-[0.2em]">
+                <span className="px-3 py-1 rounded-full border border-white/10 text-white/80">ASR · TTS</span>
+                <span className="px-3 py-1 rounded-full border border-white/10 text-white/80">Личный прогресс</span>
+                <span className="px-3 py-1 rounded-full border border-white/10 text-white/80">Эмпатичный ИИ</span>
+              </div>
+            </div>
+            <div className="absolute top-6 right-6 z-20 flex items-center gap-3">
               <button
-                onClick={handleStartGuest}
-                className="w-full bg-gradient-to-r from-purple-500 to-indigo-500 py-3 rounded-lg font-medium hover:opacity-90 transition text-white"
+                onClick={() => setIsSidebarOpen(true)}
+                className="h-10 w-10 rounded-full border border-slate-700 bg-slate-900/80 text-xl text-slate-200 hover:border-purple-400 transition"
+                aria-label="Открыть профиль"
               >
-                Попробуй без регистрации
-              </button>
-              <button
-                onClick={() => setShowAuthForm(true)}
-                className="w-full bg-slate-800 border border-slate-700 py-3 rounded-lg font-medium hover:bg-slate-700 transition text-slate-200"
-              >
-                Войти / Зарегистрироваться
+                👤
               </button>
             </div>
+          </header>
+
+          <MobileInsightCard
+            currentStage={currentStage}
+            hint={hint}
+            isGuest={isGuest || !token}
+            onRequestAuth={goToAuthPage}
+          />
+
+          <div className="hidden lg:block">
+            <ExperienceHighlights
+              currentStage={currentStage}
+              hint={hint}
+              isGuest={isGuest || !token}
+              messageCount={messages.length}
+              onRequestAuth={goToAuthPage}
+            />
+          </div>
+
+          {error && (
+            <div className="bg-red-500/10 border border-red-500/40 text-red-200 px-4 py-2 rounded-xl">
+              {error}
+            </div>
+          )}
+
+          {showRegistrationPrompt && (
+            <RegistrationPrompt
+              onRegister={handleRegisterFromPrompt}
+              onDismiss={() => setShowRegistrationPrompt(false)}
+            />
+          )}
+
+          {(isGuest || !token) && (
+          <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-start sm:items-center justify-between gap-3">
+              <div>
+                <p className="text-[0.65rem] uppercase tracking-[0.3em] text-slate-500">Как продолжить</p>
+                <h3 className="text-lg sm:text-xl font-semibold text-white">Выбери режим общения</h3>
+                <p className="text-sm text-slate-400">Можно начать как гость, а позже сохранить историю.</p>
+              </div>
+              <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+                <button
+                  onClick={handleStartGuest}
+                  className="flex-1 sm:flex-none bg-gradient-to-r from-purple-500 to-indigo-500 text-white px-4 py-2 rounded-xl font-medium hover:opacity-90 transition"
+                >
+                  Гостевой режим
+                </button>
+                <button
+                  onClick={goToAuthPage}
+                  className="flex-1 sm:flex-none px-4 py-2 rounded-xl border border-slate-700 text-slate-100 hover:bg-slate-800 transition"
+                >
+                  Войти
+                </button>
+              </div>
+            </div>
+            {showWelcome && (
+              <ul className="grid gap-3 text-sm text-slate-300 sm:grid-cols-2">
+                <li className="flex items-start gap-2">
+                  <span className="text-purple-400 mt-0.5">✦</span>
+                  Получи первую интерпретацию бесплатно.
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="text-purple-400 mt-0.5">✦</span>
+                  Гибко переключайся между текстом и голосом.
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="text-purple-400 mt-0.5">✦</span>
+                  Сохраняй важные сны, когда будешь готов.
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="text-purple-400 mt-0.5">✦</span>
+                  Получай подсказки на каждом этапе диалога.
+                </li>
+              </ul>
+            )}
+          </div>
+          )}
+
+          {showGuestForm && (
+            <GuestProfileForm
+              onSubmit={handleGuestProfileSubmit}
+              onSkip={handleGuestSkip}
+              className="shadow-2xl"
+            />
+          )}
+        </div>
+
+        <div className="order-1 lg:order-2 min-h-[60vh] lg:min-h-0 lg:h-full">
+          <div className="h-full">
+            {showChat ? (
+              <ChatWindow
+                messages={messages}
+                disabled={loading}
+                onSend={handleSend}
+                onUploadAudio={handleAudioUpload}
+                onPlayVoice={handlePlayVoice}
+                onStopVoice={handleStopVoice}
+                playingMessageId={playingMessageId}
+                voiceLoadingId={voiceLoadingId}
+                currentStage={currentStage}
+                hint={hint}
+              />
+            ) : (
+              <ChatPreview
+                onStartGuest={handleStartGuest}
+                onShowAuth={goToAuthPage}
+              />
+            )}
           </div>
         </div>
-      )}
-
-      {showGuestForm && (
-        <GuestProfileForm
-          onSubmit={handleGuestProfileSubmit}
-          onSkip={handleGuestSkip}
-        />
-      )}
-
-      {showAuthForm && (
-        <AuthForm
-          onSuccess={handleLogin}
-          isLoading={loading}
-        />
-      )}
-
-      {showChat && (
-        <ChatWindow
-          messages={messages}
-          disabled={loading}
-          onSend={handleSend}
-          onUploadAudio={handleAudioUpload}
-          lastBotReply={lastBotReply}
-          onRequestTts={handleTts}
-          onPay={handlePay}
-          currentStage={currentStage}
-          hint={hint}
-        />
-      )}
+      </div>
     </section>
+      <ProfileSidebar
+        open={isSidebarOpen}
+        onClose={() => setIsSidebarOpen(false)}
+        user={user}
+        guestProfile={guestProfile}
+        isGuest={isGuest || !token}
+        onSupport={handlePay}
+        onClearChat={handleClearChat}
+        canClear={canClearConversation}
+        onLogout={() => {
+          handleLogout()
+          setIsSidebarOpen(false)
+        }}
+        onLogin={() => {
+          setIsSidebarOpen(false)
+          goToAuthPage()
+        }}
+        loading={loading}
+      />
+    </>
   )
 }
 

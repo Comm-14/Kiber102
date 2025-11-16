@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from ..config import settings
@@ -12,10 +13,14 @@ from .dependencies import get_current_user, get_current_user_optional, get_http_
 router = APIRouter()
 
 
+class RegisterRequest(BaseModel):
+    phone: str = Field(..., min_length=5)
+    name: str = Field(..., min_length=1)
+    birth_date: str = Field(...)
+
+
 class LoginRequest(BaseModel):
     phone: str = Field(..., min_length=5)
-    name: str | None = None
-    birth_date: str | None = None
 
 
 class LoginResponse(BaseModel):
@@ -42,6 +47,26 @@ class TtsRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=5000)
     lang: str = Field(default="ru", description="Язык синтеза (ru, en, и др.)")
     slow: bool = Field(default=False, description="Медленная речь")
+
+
+@router.post("/auth/register", response_model=LoginResponse)
+async def register(payload: RegisterRequest, client=Depends(get_http_client)) -> LoginResponse:
+    base_url = str(settings.user_service_url).rstrip("/")
+    resp = await client.post(f"{base_url}/auth/register", json=payload.dict())
+    if resp.status_code >= 400:
+        # Пытаемся извлечь детали ошибки из JSON
+        try:
+            error_data = resp.json()
+            if isinstance(error_data, dict) and "detail" in error_data:
+                detail = error_data["detail"]
+            else:
+                detail = resp.text
+        except:
+            detail = resp.text
+        raise HTTPException(status_code=resp.status_code, detail=detail)
+    user = resp.json()
+    token = create_access_token(user["id"])
+    return LoginResponse(token=token, user=user)
 
 
 @router.post("/auth/login", response_model=LoginResponse)
@@ -151,6 +176,7 @@ async def sessions(
 @router.post("/payments")
 async def create_payment(
     payload: PaymentRequest,
+    request: Request,
     client=Depends(get_http_client),
     current_user=Depends(get_current_user),
 ):
@@ -158,6 +184,62 @@ async def create_payment(
     resp = await client.post(
         f"{payment_url}/pay",
         json={"user_id": current_user["id"], **payload.dict()},
+    )
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=resp.status_code, detail=resp.text)
+    data = resp.json()
+    invoice_id = data.get("invoice_id")
+    # Строим публичную ссылку оплаты
+    # 1) если задан API_PUBLIC_BASE_URL — используем его
+    # 2) иначе пробуем X-Forwarded-Proto/Host (для прокси)
+    # 3) иначе используем request.base_url (может быть внутренним)
+    if settings.public_base_url:
+        base_url = settings.public_base_url.rstrip("/")
+    else:
+        forwarded_proto = request.headers.get("x-forwarded-proto")
+        forwarded_host = request.headers.get("x-forwarded-host")
+        if forwarded_host:
+            scheme = forwarded_proto or request.url.scheme
+            base_url = f"{scheme}://{forwarded_host}".rstrip("/")
+        else:
+            base_url = str(request.base_url).rstrip("/")
+    public_payment_url = f"{base_url}/payments/{invoice_id}"
+    return {"invoice_id": invoice_id, "payment_url": public_payment_url}
+
+
+@router.get("/payments/{invoice_id}")
+async def payment_page(
+    invoice_id: str,
+    request: Request,
+    client=Depends(get_http_client),
+):
+    """Прокси для страницы оплаты"""
+    from fastapi.responses import HTMLResponse
+    
+    payment_url = str(settings.payment_service_url).rstrip("/")
+    # Передаем query параметры из запроса
+    params = dict(request.query_params)
+    query_string = "&".join([f"{k}={v}" for k, v in params.items()]) if params else ""
+    url = f"{payment_url}/payments/{invoice_id}" + (f"?{query_string}" if query_string else "")
+    
+    resp = await client.get(url)
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=resp.status_code, detail=resp.text)
+    
+    return HTMLResponse(content=resp.text)
+
+
+@router.post("/payments/{invoice_id}/confirm")
+async def confirm_payment(
+    invoice_id: str,
+    payload: dict,
+    client=Depends(get_http_client),
+):
+    """Прокси для подтверждения платежа"""
+    payment_url = str(settings.payment_service_url).rstrip("/")
+    resp = await client.post(
+        f"{payment_url}/payments/{invoice_id}/confirm",
+        json=payload,
     )
     if resp.status_code >= 400:
         raise HTTPException(status_code=resp.status_code, detail=resp.text)
@@ -180,3 +262,18 @@ async def text_to_speech(payload: TtsRequest, client=Depends(get_http_client)):
     if resp.status_code >= 400:
         raise HTTPException(status_code=resp.status_code, detail=resp.text)
     return resp.json()
+
+
+@router.delete("/sessions", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_sessions(
+    client=Depends(get_http_client),
+    current_user=Depends(get_current_user),
+):
+    user_url = str(settings.user_service_url).rstrip("/")
+    resp = await client.delete(f"{user_url}/users/{current_user['id']}/sessions")
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=resp.status_code, detail=resp.text)
+    chat_url = str(settings.chat_service_url).rstrip("/")
+    chat_resp = await client.delete(f"{chat_url}/sessions/{current_user['id']}")
+    if chat_resp.status_code >= 400:
+        raise HTTPException(status_code=chat_resp.status_code, detail=chat_resp.text)

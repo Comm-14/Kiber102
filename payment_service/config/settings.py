@@ -5,9 +5,13 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    mock_provider_url: AnyHttpUrl = Field(
-        default="https://mock-payments.local/pay",
-        env="MOCK_PAYMENT_URL",
+    database_url: str = Field(
+        default="postgresql+psycopg2://dream:dream@postgres:5432/dream",
+        env="PAYMENT_DATABASE_URL",
+    )
+    api_gateway_url: AnyHttpUrl = Field(
+        default="http://api_gateway:8000",
+        env="API_GATEWAY_URL",
     )
 
     class Config:
