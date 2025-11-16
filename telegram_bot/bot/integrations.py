@@ -171,6 +171,18 @@ class ApiGatewayClient:
                 description="Поддержка проекта ИИ Сонник"
             )
             link = payment_data.get("payment_url", "https://pay.example.com/support/kiber102")
+            # Добавляем chat_url для кнопки "Вернуться в чат" на странице оплаты
+            chat_url = ""
+            try:
+                if getattr(settings, "bot_username", ""):
+                    chat_url = f"https://t.me/{settings.bot_username}"
+                elif getattr(settings, "public_base_url", ""):
+                    chat_url = settings.public_base_url.rstrip("/")
+            except Exception:
+                chat_url = ""
+            if chat_url:
+                separator = "&" if ("?" in link) else "?"
+                link = f"{link}{separator}chat_url={httpx.QueryParams({'chat_url': chat_url})['chat_url']}"
             # Переписываем базовый URL на публичный, если задан TELEGRAM_PUBLIC_BASE_URL
             public_base = (settings.public_base_url or "").rstrip("/")
             try:

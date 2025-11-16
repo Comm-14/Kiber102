@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     api_gateway_url: str = Field(default="http://localhost:8000")
     default_birth_date: str = Field(default="1990-01-01")
     public_base_url: str = Field(default="", env="TELEGRAM_PUBLIC_BASE_URL")
+    bot_username: str = Field(default="", env="BOT_USERNAME")
 
     class Config:
         env_file = ".env"

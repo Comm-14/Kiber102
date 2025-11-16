@@ -423,6 +423,7 @@ export default function Home() {
   const [user, setUser] = useState(null)
   const [token, setToken] = useState(null)
   const [messages, setMessages] = useState([])
+  const [sessions, setSessions] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [currentStage, setCurrentStage] = useState(null)
@@ -557,6 +558,7 @@ export default function Home() {
     
     try {
       const { data } = await api.get('/sessions')
+      setSessions(data || [])
       const mapped = data
         .slice()
         .reverse()
@@ -699,10 +701,19 @@ export default function Home() {
       navigate('/auth')
       return
     }
-    const amount = prompt('Сумма поддержки, ₽', '199')
-    if (!amount) return
-    const { data } = await api.post('/payments', { amount: Number(amount), description: 'Поддержка проекта' })
-    window.open(data.payment_url, '_blank', 'noopener')
+    try {
+      const defaultAmount = 199
+      const { data } = await api.post('/payments', {
+        amount: Number(defaultAmount),
+        description: 'Поддержка проекта'
+      })
+      const chatUrl = `${window.location.origin}/`
+      const url = `${data.payment_url}?chat_url=${encodeURIComponent(chatUrl)}`
+      window.open(url, '_blank', 'noopener')
+    } catch (err) {
+      console.error('Ошибка создания платежа:', err)
+      setError(err.response?.data?.detail || 'Не удалось создать платеж. Попробуйте позже.')
+    }
   }
 
   const handleClearChat = async () => {
@@ -778,7 +789,7 @@ export default function Home() {
     <section className="max-w-6xl h-full mx-auto py-6 px-4 overflow-y-auto lg:overflow-hidden">
       <div className="flex flex-col gap-8 lg:grid lg:grid-cols-[1.15fr_0.85fr] lg:items-start lg:h-full lg:overflow-hidden">
         <div className="order-2 lg:order-1 space-y-6 lg:overflow-y-auto lg:pr-4">
-          <header className="relative overflow-hidden rounded-3xl border border-slate-800 bg-slate-950/70 p-6 sm:p-8">
+          <header className="relative overflow-hidden rounded-3xl border border-slate-800 bg-slate-950/70 p-6 sm:p-8 card-glow">
             <div className="absolute inset-0 bg-gradient-to-br from-indigo-900/40 via-slate-950 to-slate-950 pointer-events-none" aria-hidden />
             <div className="relative z-10 text-center space-y-3">
               <p className="uppercase tracking-[0.25em] text-[0.7rem] text-slate-400">ИИ Сонник</p>
@@ -792,6 +803,11 @@ export default function Home() {
                 <span className="px-3 py-1 rounded-full border border-white/10 text-white/80">Эмпатичный ИИ</span>
               </div>
             </div>
+            {/* dreamy decorative orbs */}
+            <div className="pointer-events-none absolute -top-16 -right-10 h-56 w-56 rounded-full blur-2xl opacity-40"
+                 style={{background: 'radial-gradient(closest-side, rgba(99,102,241,0.35), transparent)'}} />
+            <div className="pointer-events-none absolute -bottom-20 -left-10 h-64 w-64 rounded-full blur-2xl opacity-30"
+                 style={{background: 'radial-gradient(closest-side, rgba(236,72,153,0.28), transparent)'}} />
             <div className="absolute top-6 right-6 z-20 flex items-center gap-3">
               <button
                 onClick={() => setIsSidebarOpen(true)}
@@ -819,6 +835,43 @@ export default function Home() {
               onRequestAuth={goToAuthPage}
             />
           </div>
+
+          {/* История снов под вкладками */}
+          {!isGuest && token && sessions.length > 0 && (
+            <div className="bg-slate-900/60 rounded-2xl border border-slate-800 p-4 card-glow">
+              <div className="flex items-center justify-between mb-3">
+                <p className="text-sm uppercase tracking-[0.2em] text-slate-500">История снов</p>
+                <button
+                  onClick={fetchSessions}
+                  className="text-xs px-3 py-1 rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800 transition"
+                  disabled={loading}
+                >
+                  Обновить
+                </button>
+              </div>
+              <ul className="divide-y divide-slate-800">
+                {sessions.slice(0, 6).map((s, idx) => {
+                  const date = s.created_at ? new Date(s.created_at) : null
+                  const dateStr = date ? date.toLocaleString() : ''
+                  const summary = (s.response || s.message || '').replace(/\s+/g, ' ').trim()
+                  const short = summary.length > 140 ? summary.slice(0, 137) + '…' : summary
+                  return (
+                    <li key={idx} className="py-3 flex items-start gap-3">
+                      <div className="h-9 w-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-purple-600 flex items-center justify-center text-white text-sm shrink-0">
+                        {s.mood === 'closing' ? '☾' : '✦'}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-slate-200 text-sm">{short || 'Без текста'}</p>
+                        <p className="text-xs text-slate-500 mt-1">
+                          {dateStr} · этап: {s.mood || '—'}
+                        </p>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
 
           {error && (
             <div className="bg-red-500/10 border border-red-500/40 text-red-200 px-4 py-2 rounded-xl">

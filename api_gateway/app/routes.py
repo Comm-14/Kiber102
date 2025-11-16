@@ -12,9 +12,8 @@ from .dependencies import get_current_user, get_current_user_optional, get_http_
 
 router = APIRouter()
 
-# Простой in-memory агрегатор "снов" по пользователям.
-# В проде лучше вынести в Redis/БД, чтобы переживать рестарты и масштабирование.
-_dream_buffers: Dict[int, list[Dict[str, Any]]] = {}
+# Ранее здесь был in-memory агрегатор "снов" по стадиям (greeting → closing).
+# Логика объединения по стадиям отключена по новым требованиям.
 
 
 class RegisterRequest(BaseModel):
@@ -52,6 +51,12 @@ class TtsRequest(BaseModel):
     lang: str = Field(default="ru", description="Язык синтеза (ru, en, и др.)")
     slow: bool = Field(default=False, description="Медленная речь")
 
+class MigrateGuestRequest(BaseModel):
+    turns: list[Dict[str, str]] = Field(
+        default_factory=list,
+        description="Последовательность ходов [{'user': str, 'bot': str}]"
+    )
+    profile: Dict[str, Any] | None = Field(default=None)
 
 @router.post("/auth/register", response_model=LoginResponse)
 async def register(payload: RegisterRequest, client=Depends(get_http_client)) -> LoginResponse:
@@ -91,7 +96,6 @@ async def chat(
     current_user=Depends(get_current_user_optional),
 ):
     # Определяем, авторизован ли пользователь или это гость
-    # Если нет токена авторизации, это гость
     is_guest = current_user is None
     
     if is_guest:
@@ -99,14 +103,13 @@ async def chat(
         guest_session_id = payload.guest_session_id or "guest_anonymous"
         profile = payload.guest_profile or {}
         user_id = hash(guest_session_id) % (10**9)  # Генерируем числовой ID из session_id
-        
-        # Для гостей нет истории предыдущих сессий
         previous_sessions = []
         session_count = 0
     else:
         # Авторизованный пользователь
         user_id = current_user["id"]
         profile = {"name": current_user.get("name"), "birth_date": current_user.get("birth_date")}
+        last_session: Dict[str, Any] | None = None
         
         # Получаем историю предыдущих сессий для персонализации
         user_url = str(settings.user_service_url).rstrip("/")
@@ -125,6 +128,8 @@ async def chat(
                 }
                 for s in sessions_data
             ]
+            if sessions_data:
+                last_session = sessions_data[0]
     
     chat_url = str(settings.chat_service_url).rstrip("/")
     chat_resp = await client.post(
@@ -142,58 +147,67 @@ async def chat(
         raise HTTPException(status_code=chat_resp.status_code, detail=chat_resp.text)
     chat_data = chat_resp.json()
     
-    # Агрегируем диалог в рамках "сна" по стадиям
-    # Инициализируем буфер при необходимости
-    buf = _dream_buffers.setdefault(user_id, [])
-    # Добавляем текущую пару ходов в буфер
-    buf.append({
-        "user": payload.message,
-        "bot": chat_data.get("reply", ""),
-        "stage": chat_data.get("stage", ""),
-    })
-    
-    # Если стадия "closing" — формируем итог, сохраняем как один "сон" и очищаем буфер
-    if chat_data.get("stage") == "closing":
-        try:
-            # Вызываем summarize у chat_service
+    # Подсказка о прошлом сне для первого сообщения новой сессии
+    try:
+        if not is_guest:
+            context_list = chat_data.get("context") or []
+            is_first_turn = len(context_list) <= 1
+            # last_session доступен только для авторизованных
+            if is_first_turn and 'last_session' in locals() and last_session:
+                prev_summary = (last_session.get("response") or "").strip()
+                prev_message = (last_session.get("message") or "").strip()
+                base = prev_summary or prev_message
+                if base:
+                    short = base.replace("\n", " ").strip()
+                    if len(short) > 160:
+                        short = short[:157].rstrip() + "…"
+                    prefix = f"Привет! Кстати, в прошлый раз мы обсуждали: {short}"
+                    reply_text = chat_data.get("reply", "")
+                    chat_data["reply"] = f"{prefix}\n\n{reply_text}" if reply_text else prefix
+    except Exception:
+        pass
+
+    # Если этап завершения — получаем summary от chat_service и возвращаем его фронту/боту
+    try:
+        if chat_data.get("stage") == "closing":
+            chat_url = str(settings.chat_service_url).rstrip("/")
+            turns = chat_data.get("context") or []
+            # Получаем summary финального сна
             sum_resp = await client.post(
                 f"{chat_url}/summarize",
                 json={
-                    "turns": [{"user": t.get("user",""), "bot": t.get("bot","")} for t in buf],
-                    "profile": profile if profile else {},
+                    "turns": [{"user": t.get("user",""), "bot": t.get("bot","")} for t in turns],
+                    "profile": profile or {},
                 },
             )
-            if sum_resp.status_code >= 400:
-                # Если summarize недоступен — fallback: склеим пользовательские сообщения
-                summary = " ".join([t.get("user","") for t in buf if t.get("user")]).strip()[:1000]
-                if not summary:
-                    summary = chat_data.get("reply", "")
-            else:
-                summary = sum_resp.json().get("summary") or chat_data.get("reply", "")
-        except Exception:
-            # Любая ошибка — fallback
-            summary = chat_data.get("reply", "")
-        
-        # Сохраняем единым объектом только для авторизованных пользователей
-        if not is_guest:
-            user_url = str(settings.user_service_url).rstrip("/")
-            # В поле message положим краткий консолидированный текст пользователя,
-            # в response — сгенерированное резюме сна.
-            consolidated_user = " ".join([t.get("user","") for t in buf if t.get("user")]).strip()[:2000]
-            await client.post(
-                f"{user_url}/users/{user_id}/sessions",
-                json={
-                    "message": consolidated_user or payload.message,
-                    "response": summary or chat_data.get("reply", ""),
-                    "mood": "closing",
-                },
-            )
-        # Очищаем буфер независимо от режима
-        _dream_buffers[user_id] = []
-        
-        # Можно вернуть summary в ответ клиенту (например, фронту/боту)
-        chat_data["summary"] = summary
-    
+            summary: str | None = None
+            if sum_resp.status_code < 400:
+                summary = sum_resp.json().get("summary")
+                if summary:
+                    chat_data["summary"] = summary
+            # Автосохранение для авторизованных пользователей
+            if not is_guest:
+                # Консолидируем пользовательские сообщения
+                consolidated_user = " ".join([t.get("user","") for t in turns if t.get("user")]).strip()[:2000]
+                user_url = str(settings.user_service_url).rstrip("/")
+                await client.post(
+                    f"{user_url}/users/{user_id}/sessions",
+                    json={
+                        "message": consolidated_user or payload.message,
+                        "response": (summary or chat_data.get("reply", ""))[:5000],
+                        "mood": "closing",
+                    },
+                )
+            # Сброс состояния диалога, чтобы начать новый сон
+            try:
+                await client.delete(f"{chat_url}/sessions/{user_id}")
+            except Exception:
+                # Не критично, если очистка не удалась
+                pass
+    except Exception:
+        # Ошибки автосохранения/очистки не должны ломать основной ответ чата
+        pass
+
     # Добавляем флаг, что это гостевая сессия и нужно предложить регистрацию
     if is_guest:
         chat_data["is_guest"] = True
@@ -289,6 +303,52 @@ async def confirm_payment(
         raise HTTPException(status_code=resp.status_code, detail=resp.text)
     return resp.json()
 
+@router.post("/sessions/migrate")
+async def migrate_guest_session(
+    payload: MigrateGuestRequest,
+    client=Depends(get_http_client),
+    current_user=Depends(get_current_user),
+):
+    """
+    Импортирует гостевой диалог в аккаунт пользователя как одну завершенную сессию.
+    """
+    turns = payload.turns or []
+    profile = payload.profile or {}
+    if not turns:
+        return {"status": "skipped", "reason": "empty_turns"}
+    # Получаем summary у chat_service (как в /chat при closing)
+    chat_url = str(settings.chat_service_url).rstrip("/")
+    try:
+        sum_resp = await client.post(
+            f"{chat_url}/summarize",
+            json={
+                "turns": [{"user": t.get("user",""), "bot": t.get("bot","")} for t in turns],
+                "profile": profile,
+            },
+        )
+        if sum_resp.status_code >= 400:
+            summary = " ".join([t.get("user","") for t in turns if t.get("user")]).strip()[:1000]
+        else:
+            summary = sum_resp.json().get("summary") or " ".join([t.get("user","") for t in turns if t.get("user")]).strip()[:1000]
+    except Exception:
+        summary = " ".join([t.get("user","") for t in turns if t.get("user")]).strip()[:1000]
+
+    # Консолидируем текст пользователя
+    consolidated_user = " ".join([t.get("user","") for t in turns if t.get("user")]).strip()[:2000]
+
+    # Сохраняем у user_service
+    user_url = str(settings.user_service_url).rstrip("/")
+    save_resp = await client.post(
+        f"{user_url}/users/{current_user['id']}/sessions",
+        json={
+            "message": consolidated_user or (turns[-1].get("user","") if turns else ""),
+            "response": summary or (turns[-1].get("bot","") if turns else ""),
+            "mood": "closing",
+        },
+    )
+    if save_resp.status_code >= 400:
+        raise HTTPException(status_code=save_resp.status_code, detail=save_resp.text)
+    return {"status": "ok"}
 
 @router.post("/asr")
 async def speech_to_text(payload: SpeechRequest, client=Depends(get_http_client)):
