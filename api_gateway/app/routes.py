@@ -12,6 +12,10 @@ from .dependencies import get_current_user, get_current_user_optional, get_http_
 
 router = APIRouter()
 
+# Простой in-memory агрегатор "снов" по пользователям.
+# В проде лучше вынести в Redis/БД, чтобы переживать рестарты и масштабирование.
+_dream_buffers: Dict[int, list[Dict[str, Any]]] = {}
+
 
 class RegisterRequest(BaseModel):
     phone: str = Field(..., min_length=5)
@@ -138,17 +142,57 @@ async def chat(
         raise HTTPException(status_code=chat_resp.status_code, detail=chat_resp.text)
     chat_data = chat_resp.json()
     
-    # Сохраняем сессию только для авторизованных пользователей
-    if not is_guest:
-        user_url = str(settings.user_service_url).rstrip("/")
-        await client.post(
-            f"{user_url}/users/{user_id}/sessions",
-            json={
-                "message": payload.message,
-                "response": chat_data["reply"],
-                "mood": chat_data.get("stage", "analysis"),
-            },
-        )
+    # Агрегируем диалог в рамках "сна" по стадиям
+    # Инициализируем буфер при необходимости
+    buf = _dream_buffers.setdefault(user_id, [])
+    # Добавляем текущую пару ходов в буфер
+    buf.append({
+        "user": payload.message,
+        "bot": chat_data.get("reply", ""),
+        "stage": chat_data.get("stage", ""),
+    })
+    
+    # Если стадия "closing" — формируем итог, сохраняем как один "сон" и очищаем буфер
+    if chat_data.get("stage") == "closing":
+        try:
+            # Вызываем summarize у chat_service
+            sum_resp = await client.post(
+                f"{chat_url}/summarize",
+                json={
+                    "turns": [{"user": t.get("user",""), "bot": t.get("bot","")} for t in buf],
+                    "profile": profile if profile else {},
+                },
+            )
+            if sum_resp.status_code >= 400:
+                # Если summarize недоступен — fallback: склеим пользовательские сообщения
+                summary = " ".join([t.get("user","") for t in buf if t.get("user")]).strip()[:1000]
+                if not summary:
+                    summary = chat_data.get("reply", "")
+            else:
+                summary = sum_resp.json().get("summary") or chat_data.get("reply", "")
+        except Exception:
+            # Любая ошибка — fallback
+            summary = chat_data.get("reply", "")
+        
+        # Сохраняем единым объектом только для авторизованных пользователей
+        if not is_guest:
+            user_url = str(settings.user_service_url).rstrip("/")
+            # В поле message положим краткий консолидированный текст пользователя,
+            # в response — сгенерированное резюме сна.
+            consolidated_user = " ".join([t.get("user","") for t in buf if t.get("user")]).strip()[:2000]
+            await client.post(
+                f"{user_url}/users/{user_id}/sessions",
+                json={
+                    "message": consolidated_user or payload.message,
+                    "response": summary or chat_data.get("reply", ""),
+                    "mood": "closing",
+                },
+            )
+        # Очищаем буфер независимо от режима
+        _dream_buffers[user_id] = []
+        
+        # Можно вернуть summary в ответ клиенту (например, фронту/боту)
+        chat_data["summary"] = summary
     
     # Добавляем флаг, что это гостевая сессия и нужно предложить регистрацию
     if is_guest:

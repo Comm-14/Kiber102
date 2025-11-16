@@ -32,6 +32,15 @@ class ChatResponse(BaseModel):
     context: List[dict[str, str]]
 
 
+class SummarizeRequest(BaseModel):
+    turns: List[dict[str, str]] = Field(..., description="Список ходов {'user': str, 'bot': str} в хронологическом порядке")
+    profile: Optional[UserProfile] = None
+
+
+class SummarizeResponse(BaseModel):
+    summary: str
+
+
 class AsrRequest(BaseModel):
     audio_base64: str
 
@@ -80,6 +89,16 @@ def handle_chat(
         hint=step.hint,
         context=store.read(user_id)
     )
+
+
+@router.post("/summarize", response_model=SummarizeResponse)
+def summarize_dream(
+    payload: SummarizeRequest,
+    interpreter=Depends(get_interpreter),
+) -> SummarizeResponse:
+    profile_dict = payload.profile.dict() if payload.profile else {}
+    summary = interpreter.summarize_dream(payload.turns, profile_dict)
+    return SummarizeResponse(summary=summary)
 
 
 @router.post("/asr", response_model=AsrResponse)

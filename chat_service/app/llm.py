@@ -5,6 +5,7 @@ import random
 import time
 import uuid
 import urllib3
+import re
 from datetime import datetime
 from textwrap import dedent
 from typing import List, Optional
@@ -497,6 +498,58 @@ class DreamInterpreter:
         
         # Если сообщение не о снах, сразу возвращаем специальный ответ
         if not is_dream_related:
+            # Но если это приветствие/small talk в начале - ответить дружелюбным приветствием
+            msg_lower = (message or "").lower().strip()
+            # Нормализуем: убираем пунктуацию, оставляем пробелы и буквы/цифры
+            msg_norm = re.sub(r"[^a-zа-яё0-9\s]", " ", msg_lower)
+            greeting_keywords = [
+                "привет", "прив", "здравствуй", "здравствуйте", "здрасте",
+                "добрый день", "добрый вечер", "доброе утро",
+                "hello", "hi", "hey", "yo", "йо", "йоу", "салют"
+            ]
+            if any(k in msg_norm for k in greeting_keywords):
+                step = None
+                if hasattr(self.dialog_manager, 'get_step'):
+                    step = self.dialog_manager.get_step("greeting")
+                # Fallback: если по какой-то причине шага нет, используем greeting как ключ
+                if step is None:
+                    # Создаем минимальный объект-заменитель шага
+                    class _TmpStep:
+                        key = "greeting"
+                    step = _TmpStep()  # type: ignore
+                reply = self.fallback_response(step, message, user_profile, history)
+                return reply, "greeting"
+            
+            # Вежливое прощание: если пользователь прощается, отвечаем теплым завершением, а не off-topic
+            goodbye_keywords = [
+                "пока", "до свидания", "прощай", "увидимся", "всего доброго", "доброй ночи",
+                "спасибо, пока", "спасибо пока", "до встречи", "покеда", "бай",
+                "bye", "goodbye", "see you"
+            ]
+            if any(k in msg_norm for k in goodbye_keywords):
+                step = None
+                if hasattr(self.dialog_manager, 'get_step'):
+                    step = self.dialog_manager.get_step("closing")
+                if step is None:
+                    class _TmpStep:
+                        key = "closing"
+                    step = _TmpStep()  # type: ignore
+                reply = self.fallback_response(step, message, user_profile, history)
+                return reply, "closing"
+            
+            # Если это самое первое сообщение без признаков «про сны» — отвечаем теплым приветствием
+            # вместо жёсткого off-topic отказа
+            if not history:
+                step = None
+                if hasattr(self.dialog_manager, 'get_step'):
+                    step = self.dialog_manager.get_step("greeting")
+                if step is None:
+                    class _TmpStep:
+                        key = "greeting"
+                    step = _TmpStep()  # type: ignore
+                reply = self.fallback_response(step, message, user_profile, history)
+                return reply, "greeting"
+            
             name = user_profile.get("name") or "друг"
             off_topic_reply = (
                 f"Извини, {name}, но я специализируюсь на интерпретации снов. "
@@ -528,3 +581,63 @@ class DreamInterpreter:
         
         logger.info(f"Using fallback response for stage {step.key}")
         return self.fallback_response(step, message, user_profile, history), step.key
+
+    def summarize_dream(
+        self,
+        conversation_turns: List[dict[str, str]],
+        user_profile: dict[str, str | None] | None = None,
+    ) -> str:
+        """
+        Строит краткое, структурированное резюме сна по истории диалога.
+        Ожидает последовательность ходов вида {"user": "...", "bot": "..."} в хронологическом порядке.
+        """
+        name = (user_profile or {}).get("name") or "друг"
+        # Соберем консолидированный текст пользователя
+        user_texts = []
+        for t in conversation_turns:
+            txt = (t.get("user") or "").strip()
+            if txt:
+                user_texts.append(txt)
+        consolidated_user_story = "\n".join(user_texts).strip()[:4000]  # ограничим размер
+        if not consolidated_user_story:
+            consolidated_user_story = "Пользователь не оставил явного описания сна."
+        
+        prompt = dedent(f"""
+        Ты "ИИ Сонник" — эмпатичный психологический ассистент по интерпретации снов.
+        
+        ТЕБЕ НУЖНО СДЕЛАТЬ КОРОТКОЕ РЕЗЮМЕ СНА (5-8 предложений), включающее:
+        1) Краткий сюжет сна (1-2 предложения).
+        2) Основные эмоции и переживания.
+        3) Возможные психологические смыслы и темы (без мистики).
+        4) 1-2 практических шага для рефлексии.
+        
+        Пиши естественно, дружелюбно, на "ты". Используй имя "{name}" не более 1 раза.
+        
+        ОРИГИНАЛЬНОЕ ОПИСАНИЕ СНА (собранное из сообщений пользователя):
+        ---
+        {consolidated_user_story}
+        ---
+        
+        ВЫВЕДИ ТОЛЬКО РЕЗЮМЕ, БЕЗ ПРЕАМБУЛ И ЗАКЛЮЧИТЕЛЬНЫХ ФРАЗ.
+        """).strip()
+        
+        # Попытаемся получить ответ от LLM
+        llm_reply = self._call_gigachat(prompt)
+        if llm_reply:
+            return llm_reply.strip()
+        
+        # Fallback: простая эвристическая выжимка
+        # 1-2 предложения сюжета: первые 2 предложения из пользовательского текста
+        sentences = [s.strip() for s in consolidated_user_story.replace("\n", " ").split(".") if s.strip()]
+        plot = ". ".join(sentences[:2]) + ("." if sentences[:2] else "")
+        # Базовая структура fallback-а
+        fallback = dedent(f"""
+        {name}, судя по твоему рассказу, сон затрагивает важные для тебя переживания. {plot}
+        
+        Эмоционально это может быть связано с внутренним напряжением или потребностью в опоре. 
+        Возможно, сон отражает темы контроля, неопределенности или поиска ясности.
+        
+        Попробуй отметить, какие моменты во сне вызвали самые сильные эмоции, и есть ли похожие ситуации в реальности.
+        Поддержи себя: выспись, сделай короткую запись сна и обрати внимание на повторяющиеся мотивы — они подскажут, что сейчас важно.
+        """).strip()
+        return fallback

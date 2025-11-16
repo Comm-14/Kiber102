@@ -44,7 +44,7 @@ services:
   api_gateway:
     build: ./api_gateway
     environment:
-      API_JWT_SECRET: supersecret
+      API_JWT_SECRET: ${API_JWT_SECRET:-change-me}
       USER_SERVICE_URL: http://user_service:8001
       CHAT_SERVICE_URL: http://chat_service:8002
       PAYMENT_SERVICE_URL: http://payment_service:8003
